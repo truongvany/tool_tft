@@ -33,11 +33,14 @@ def lobby_overlay(frame, previous=None, *, journey_done=False):
                         round((y+dy+tile.shape[0]//2)*h/540))
 
     close = find("news_close", (810,20,945,125), .84)
-    if close and find("news_details", (65,425,365,535), .76):
+    if close and (find("news_details", (65,425,365,535), .76) or find("news_close", (810,20,945,125), .88)):
         return "news_close", close
     if find("confirm_title", (305,155,660,250), .74):
         tick = find("confirm_tick", (493,274,630,380))
         return ("pengu_skip_ok", tick) if tick else ("pengu_wait", None)
+    modal_close = find("news_close", (320,315,475,435), .80)
+    if modal_close and find("confirm_tick", (480,315,645,435), .85):
+        return "news_close", modal_close
     if find("skip_title", (390,78,860,182), .75):
         return "pengu_skip", find("skip", (415,330,635,456))
     if find("journey", (25,0,315,90), .76):

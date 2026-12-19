@@ -888,7 +888,7 @@ class AutoBot:
             if stage.startswith("pengu_") or stage == "news_close":
                 if stage == "pengu_loading":
                     self.pengu_step = stage
-                elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= (2 if stage == "pengu_shop" else 4):
+                elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= (1.5 if stage == "news_close" else 2 if stage == "pengu_shop" else 4):
                     if not should_stop(self) and not is_paused(self):
                         if stage == "pengu_shop":
                             if shop_taps % 2:
