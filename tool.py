@@ -461,13 +461,13 @@ class AutoBot:
                 return "login_form", None
             if screen == "entry":
                 return "login_entry", pos
-        stage, target = lobby_overlay(self.screen_img, self.pengu_step)
-        if stage:
-            return stage, target
         if self.pengu_step == "pengu_jump":
             tick = match_exit.dialog_button(self.screen_img, "xacnhan")
             if tick:
                 return "pengu_jump_ok", tick[1]
+        stage, target = lobby_overlay(self.screen_img, self.pengu_step)
+        if stage:
+            return stage, target
         if loading_screen(self.screen_img):
             return "loading", None
         reconnect = reconnect_target(self.screen_img)
@@ -820,7 +820,11 @@ class AutoBot:
                     self.pengu_step = stage
                 elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= 4:
                     if not should_stop(self) and not is_paused(self):
-                        self.click(*pos)
+                        if self.click(*pos) is False:
+                            if not should_stop(self) and not is_paused(self):
+                                self.log("Chạm không thành công. Đang quét lại màn hình.")
+                            self.sleep_and_check(1)
+                            continue
                         last_click[stage] = time.monotonic()
                         if stage != "news_close":
                             self.pengu_step = stage

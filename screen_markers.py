@@ -46,15 +46,19 @@ def lobby_overlay(frame, previous=None):
         return "pengu_continue", find("resume", (363,412,605,538))
     if find("choncc", (472,277,635,369)) and find("card", (458,122,655,298)):
         return "pengu_loading", None
-    scales = (1, .96, 1.04, 1.09, 1.14, 1.20, 1.27)
+    # The inset settings panel is about 78% of the full-panel reference.
+    # Its dimmed background still matches the gear and the Choncc board.
+    scales = (1, .78, .76, .80, .74, .82, .86, .90, .94, .96, 1.04, 1.09, 1.14, 1.20, 1.27)
     jump = find("jump", (156,343,460,531), .82, scales)
-    if jump and find("audio", (8,52,390,216), .72, scales):
-        return "pengu_jump", jump
+    if jump or previous in ("pengu_settings", "pengu_jump"):
+        if find("audio", (8,52,390,216), .72, scales):
+            return ("pengu_jump", jump) if jump else ("pengu_wait", None)
     if (previous in ("pengu_loading", "pengu_clear") or find("opponent", (823,68,960,201), .76)) and (
             find("fight", (826,303,960,460), .75) or find("tip", (505,425,836,540), .74)):
-        if previous not in ("pengu_clear", "pengu_settings"):
+        gear = find("gear", (753,0,877,86))
+        if previous not in ("pengu_clear", "pengu_settings") or not gear:
             return "pengu_clear", (round(.47*w), round(.57*h))
-        return "pengu_settings", find("gear", (753,0,877,86))
+        return "pengu_settings", gear
     return None, None
 
 

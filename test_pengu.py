@@ -40,6 +40,37 @@ class PenguTests(unittest.TestCase):
         bot.chup = capture
         bot.chay_tu_choi()
 
+    def test_inset_settings_overrides_board_and_gear(self):
+        image = frame(opponent=(869,103), fight=(870,351), gear=(793,12))
+        self.bot.pengu_step = "pengu_settings"
+        self.bot.chup = lambda: setattr(self.bot, "screen_img", image) or True
+        for key, x, y in [("audio",290,147), ("jump",294,433)]:
+            tile = cv2.resize(PENGU[key], None, fx=.78, fy=.78)
+            h, w = tile.shape
+            image[y:y+h,x:x+w] = tile[:,:,None]
+            stage, pos = self.bot._screen()
+            if key == "audio":
+                self.assertEqual((stage, pos), ("pengu_wait", None))
+            else:
+                self.assertEqual(stage, "pengu_jump")
+                self.assertLessEqual(abs(pos[0]-349), 2)
+                self.assertLessEqual(abs(pos[1]-446), 2)
+
+    def test_retry_clear_until_gear_is_visible(self):
+        self.bot.pengu_step = "pengu_clear"
+        image = frame(opponent=(869,103), fight=(870,351))
+        self.bot.chup = lambda: setattr(self.bot, "screen_img", image) or True
+        self.assertEqual(self.bot._screen(), ("pengu_clear", (451,308)))
+
+    def test_failed_tap_does_not_advance(self):
+        def fail(*args):
+            tool.STOP_BOT = True
+            return False
+        self.bot.click.side_effect = fail
+        self.play([frame(opponent=(869,103), fight=(870,351), gear=(793,12))])
+        self.bot.click.assert_called_once()
+        self.assertIsNone(self.bot.pengu_step)
+
     def test_pengu_then_news_before_tribute(self):
         board = frame(opponent=(869,103), fight=(870,351), gear=(793,12))
         settings = frame(audio=(227,113), jump=(240,477))
