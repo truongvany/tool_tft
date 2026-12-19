@@ -138,7 +138,7 @@ class Bridge(QObject):
         last_count = None
         def log(text):
             nonlocal last_count
-            if task and bot.sotran != last_count and bot.sotran < bot.gioi_han_tran:
+            if task and bot.sotran != last_count and bot.sotran <= bot.gioi_han_tran:
                 update_run(task, bot.sotran, "Đang chạy")
                 last_count = bot.sotran
                 self.received.emit(dict(kind="history"))

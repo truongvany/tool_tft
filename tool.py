@@ -743,20 +743,23 @@ class AutoBot:
         self.log(f"Đặt thủ công {target} trận cho lượt này. Còn {target - self.sotran} trận.")
         return True
 
+    def _finish_target_log(self):
+        text = f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận."
+        if self.config.get("individual") or (self.config.get("progress_key") and not self.config.get("on_tribute")):
+            self.log(text + " Chuẩn bị đăng xuất.")
+        else:
+            self.log("done - " + text + " Dừng bot trên máy này.")
+
     def _complete_match(self, *, mark_result):
         """Record a finished match once and return True when the target is reached."""
         self.sotran += 1
         self.started, self.action, self.last_bucket, self.surrender_sent = None, 0, None, False
         self.result_seen = mark_result
         self._save()
-        text = f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận."
         if self.sotran >= self.gioi_han_tran:
-            if self.config.get("individual") or (self.config.get("progress_key") and not self.config.get("on_tribute")):
-                self.log(text + " Chuẩn bị đăng xuất.")
-            else:
-                self.log("done - " + text + " Dừng bot trên máy này.")
+            self._finish_target_log()
             return True
-        self.log(text)
+        self.log(f"Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
         return False
 
     def chay_tu_choi(self, username="Guest"):
@@ -925,12 +928,19 @@ class AutoBot:
                 continue
 
             if stage == "result":
-                if not self.result_seen and self._complete_match(mark_result=True):
+                if not self.result_seen:
+                    if self._complete_match(mark_result=True):
+                        return
+                elif self.sotran >= self.gioi_han_tran:
+                    self._finish_target_log()
                     return
             elif stage in ("choi", "dauthuong", "batdau", "accept"):
                 if not self.result_seen and (self.action == 30 or self.started is not None):
                     if self._complete_match(mark_result=False):
                         return
+                elif self.sotran >= self.gioi_han_tran:
+                    self._finish_target_log()
+                    return
                 elif self.started is not None or self.result_seen or self.action or self.surrender_sent:
                     self.started, self.action, self.last_bucket, self.surrender_sent = None, 0, None, False
                     self.result_seen = False
@@ -956,8 +966,14 @@ class AutoBot:
                 elif stage == "confirm":
                     self.action = 30
                     self.exit_retry_at = time.monotonic() + 8
-                    self._save()
-                    self.log(f"Đã bấm xác nhận tại {pos}. Chờ kết quả.")
+                    if not self.result_seen:
+                        self.sotran += 1
+                        self.result_seen = True
+                        self._save()
+                        self.log(f"Đã bấm xác nhận đầu hàng ({self.sotran}/{self.gioi_han_tran} trận). Chờ kết quả.")
+                    else:
+                        self._save()
+                        self.log(f"Đã bấm xác nhận tại {pos}. Chờ kết quả.")
             self.sleep_and_check(.3 if exiting else .8)
 
 def _is_port_open(host, port, timeout=0.05):
