@@ -1,5 +1,6 @@
 import json
 import math
+from functools import lru_cache
 from queue import Empty
 from pathlib import Path
 import subprocess
@@ -124,6 +125,7 @@ class AutoBot:
             if self.screen_img is not None:
                 h, w = self.screen_img.shape[:2]
                 self._screen_size = (w, h)
+                self._screen_gray_cache = None
                 return True
         return False
 
@@ -170,14 +172,18 @@ class AutoBot:
             if not self.chup() or self.screen_img is None: 
                 return False
             
-        if not os.path.exists(ten_anh_mau):
-            self.log(f"Không tìm thấy file ảnh mẫu: {ten_anh_mau}")
+        tpl = _load_template(ten_anh_mau, grayscale=False)
+        if tpl is None:
+            if not os.path.exists(ten_anh_mau):
+                self.log(f"Không tìm thấy file ảnh mẫu: {ten_anh_mau}")
             return False
-            
-        img_mau = cv2.imread(ten_anh_mau)
-        if img_mau is None: 
-            return False
-        img_mau = self._resize_template(img_mau)
+        sx, sy = self._get_scale()
+        if abs(sx - 1.0) >= 0.01 or abs(sy - 1.0) >= 0.01:
+            nw = max(1, int(round(tpl.shape[1] * sx)))
+            nh = max(1, int(round(tpl.shape[0] * sy)))
+            img_mau = _resized_template(ten_anh_mau, nw, nh, grayscale=False)
+        else:
+            img_mau = tpl
             
         result = cv2.matchTemplate(self.screen_img, img_mau, cv2.TM_CCOEFF_NORMED)
         min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
@@ -204,13 +210,16 @@ class AutoBot:
             if not self.chup() or self.screen_img is None:
                 return None
 
-        if not os.path.exists(ten_anh_mau):
+        tpl = _load_template(ten_anh_mau, grayscale=False)
+        if tpl is None:
             return None
-
-        img_mau = cv2.imread(ten_anh_mau)
-        if img_mau is None:
-            return None
-        img_mau = self._resize_template(img_mau)
+        sx, sy = self._get_scale()
+        if abs(sx - 1.0) >= 0.01 or abs(sy - 1.0) >= 0.01:
+            nw = max(1, int(round(tpl.shape[1] * sx)))
+            nh = max(1, int(round(tpl.shape[0] * sy)))
+            img_mau = _resized_template(ten_anh_mau, nw, nh, grayscale=False)
+        else:
+            img_mau = tpl
 
         result = cv2.matchTemplate(self.screen_img, img_mau, cv2.TM_CCOEFF_NORMED)
         _, max_val, _, max_loc = cv2.minMaxLoc(result)
@@ -225,14 +234,16 @@ class AutoBot:
             if not self.chup() or self.screen_img is None:
                 return None, 0.0
 
-        if not os.path.exists(ten_anh_mau):
-            return None, 0.0
-
-        tpl_gray = cv2.imread(ten_anh_mau, cv2.IMREAD_GRAYSCALE)
+        tpl_gray = _load_template(ten_anh_mau, grayscale=True)
         if tpl_gray is None:
             return None, 0.0
 
-        scr_gray = cv2.cvtColor(self.screen_img, cv2.COLOR_BGR2GRAY)
+        cached = getattr(self, "_screen_gray_cache", None)
+        if cached is not None and cached[0] is self.screen_img:
+            scr_gray = cached[1]
+        else:
+            scr_gray = cv2.cvtColor(self.screen_img, cv2.COLOR_BGR2GRAY)
+            self._screen_gray_cache = (self.screen_img, scr_gray)
         sx, sy = self._get_scale()
 
         best_val = 0.0
@@ -242,8 +253,7 @@ class AutoBot:
             nh = max(1, int(round(tpl_gray.shape[0] * sy * ratio)))
             if nw >= scr_gray.shape[1] or nh >= scr_gray.shape[0]:
                 continue
-            interp = cv2.INTER_AREA if (sx * ratio) < 1.0 else cv2.INTER_LINEAR
-            tpl_resized = cv2.resize(tpl_gray, (nw, nh), interpolation=interp)
+            tpl_resized = _resized_template(ten_anh_mau, nw, nh, grayscale=True)
             res = cv2.matchTemplate(scr_gray, tpl_resized, cv2.TM_CCOEFF_NORMED)
             _, mv, _, ml = cv2.minMaxLoc(res)
             if mv > best_val:
@@ -975,6 +985,25 @@ class AutoBot:
                         self._save()
                         self.log(f"Đã bấm xác nhận tại {pos}. Chờ kết quả.")
             self.sleep_and_check(.3 if exiting else .8)
+
+@lru_cache(maxsize=64)
+def _load_template(path, grayscale=False):
+    if not os.path.exists(path):
+        return None
+    flag = cv2.IMREAD_GRAYSCALE if grayscale else cv2.IMREAD_COLOR
+    return cv2.imread(path, flag)
+
+
+@lru_cache(maxsize=256)
+def _resized_template(path, nw, nh, grayscale=False):
+    tpl = _load_template(path, grayscale=grayscale)
+    if tpl is None:
+        return None
+    if tpl.shape[1] == nw and tpl.shape[0] == nh:
+        return tpl
+    interp = cv2.INTER_AREA if nw < tpl.shape[1] else cv2.INTER_LINEAR
+    return cv2.resize(tpl, (nw, nh), interpolation=interp)
+
 
 def _is_port_open(host, port, timeout=0.05):
     """Kiểm tra nhanh xem cổng TCP local có đang lắng nghe không."""

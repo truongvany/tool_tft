@@ -1,6 +1,6 @@
-import React, {useEffect, useRef, useState} from 'react'
+import React, {useEffect, useMemo, useRef, useState} from 'react'
 import {Search, CheckCircle2, CircleStop, Activity, AlertCircle, LogOut, UsersRound, Pause, Play,
-  Eye, EyeOff, FileUp, Download, Trash2, MonitorPlay, RefreshCw, Clock, ChevronLeft, ChevronRight} from 'lucide-react'
+  Eye, EyeOff, FileUp, Download, Trash2, MonitorPlay, RefreshCw, Clock, ChevronLeft, ChevronRight, Layers} from 'lucide-react'
 
 const groups = ['Tất cả', 'Đang chạy', 'Hoàn tất', 'Đã dừng', 'Lỗi', 'Tạm dừng', 'Chưa chạy']
 const icons = [null, Activity, CheckCircle2, CircleStop, AlertCircle, Pause, Clock]
@@ -45,34 +45,56 @@ function Prompt({title,close,children,action}){
 }
 
 const pageSize=100
-export default function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onScan,onScanMore,onExcel,onPause}){
+export default React.memo(function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onStartBatch,onScan,onScanMore,onExcel,onPause}){
   const [filter,setFilter]=useState(0)
   const [query,setQuery]=useState('')
   const [page,setPage]=useState(0)
   const [modal,setModal]=useState(null)
   const [includePasswords,setIncludePasswords]=useState(false)
-  const names=new Map()
-  for(const {name} of [...rows].sort((a,b)=>a.id-b.id)){
-    if(!names.has(name)) names.set(name,names.size)
-  }
+  const [selectedDevices,setSelectedDevices]=useState([])
+  const names=useMemo(()=>{
+    const map=new Map()
+    for(const {name} of [...rows].sort((a,b)=>a.id-b.id)){
+      if(!map.has(name)) map.set(name,map.size)
+    }
+    return map
+  },[rows])
   const needle=query.trim().toLowerCase()
-  const matches=rows.filter(r=>r.name.toLowerCase().includes(needle)||r.device.includes(needle)).map(row=>{
+  const matches=useMemo(()=>rows.filter(r=>r.name.toLowerCase().includes(needle)||r.device.includes(needle)).map(row=>{
     const m=machines[row.device]
     if(!row.active||row.status!=='Đang chạy'||!m?.active||m.name!==row.name)return row
     const canPause=!['Đang dừng','Dừng để đăng xuất','Đang đăng xuất'].includes(m.status)
     return {...row,canPause,status:paused||m.paused?'Tạm dừng':row.status}
-  })
-  const counts=groups.map((_,i)=>i?matches.filter(r=>groupOf(r.status)===i).length:matches.length)
-  const visible=matches.filter(r=>!filter||groupOf(r.status)===filter)
-  const totalGames=visible.reduce((sum,r)=>sum+r.games,0)
-  const users=new Set(visible.map(r=>r.name)).size
+  }),[rows,needle,machines,paused])
+  const counts=useMemo(()=>groups.map((_,i)=>i?matches.filter(r=>groupOf(r.status)===i).length:matches.length),[matches])
+  const visible=useMemo(()=>matches.filter(r=>!filter||groupOf(r.status)===filter),[matches,filter])
+  const runnable=useMemo(()=>visible.filter(r=>r.imported&&!r.active&&groupOf(r.status)!==2),[visible])
+  const totalGames=useMemo(()=>visible.reduce((sum,r)=>sum+r.games,0),[visible])
+  const users=useMemo(()=>new Set(visible.map(r=>r.name)).size,[visible])
   const pages=Math.ceil(visible.length/pageSize)
   const current=Math.min(page,Math.max(0,pages-1))
   const start=current*pageSize
   const hasRunning=devices.some(d=>machines[d]?.active)
+  const idleDevices=devices.filter(d=>!machines[d]?.active)
   const canScan=!scanning
   const hasActive=rows.some(r=>r.active)
   const close=()=>setModal(null)
+  function openBatch(){
+    setSelectedDevices(idleDevices)
+    setModal({kind:'batch'})
+  }
+  useEffect(()=>{
+    if(modal?.kind!=='batch')return
+    setSelectedDevices(prev=>{
+      const valid=prev.filter(d=>!machines[d]?.active&&devices.includes(d))
+      const added=idleDevices.filter(d=>!prev.includes(d))
+      return prev.length?[...valid,...added]:idleDevices
+    })
+  },[devices.join(','),hasRunning])
+  const batchPairs=useMemo(()=>{
+    const picked=devices.filter(d=>selectedDevices.includes(d)&&!machines[d]?.active)
+    return picked.slice(0,runnable.length).map((device,i)=>({device,account:runnable[i]}))
+  },[devices,selectedDevices,machines,runnable])
   async function remove(){
     close()
     try{
@@ -92,7 +114,10 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
           <input type="search" aria-label="Tìm tên hoặc cổng máy" placeholder="Tên hoặc cổng máy"
             value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/>
         </label>
-        <button className="primary" disabled={excelBusy} onClick={()=>setModal({kind:'import'})}>
+        <button className="primary" disabled={scanning||paused||stopping||excelBusy||!runnable.length}
+          title="Chọn nhiều máy để chạy nhiều tài khoản cùng lúc" onClick={openBatch}>
+          <Layers/>Chạy nhiều máy</button>
+        <button disabled={excelBusy} onClick={()=>setModal({kind:'import'})}>
           <FileUp/>Nhập Excel</button>
         <button disabled={excelBusy||!visible.length} onClick={()=>{setIncludePasswords(false);setModal({kind:'export'})}}>
           <Download/>Xuất Excel</button>
@@ -107,7 +132,7 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
             {groups[i]}<span>{counts[i]}</span>
           </button>)}
       </div>
-      <div className="historyList" key={filter+'-'+needle+'-'+current}>
+      <div className="historyList">
         <table aria-label="Tài khoản và lượt chạy">
           <colgroup><col className="indexCol"/><col/><col className="passCol"/><col className="gameCol"/>
             <col className="stateCol"/><col className="timeCol"/><col className="actionCol"/></colgroup>
@@ -197,6 +222,42 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
             <span>{machines[device]?.active?'Đang bận':machines[device]?.nextLimit?machines[device].nextLimit+' trận':'Tự động'}</span>
           </button>)}</div>
       </Prompt>}
+      {modal?.kind==='batch'&&<Prompt title="Chạy nhiều máy" close={close}
+        action={<>
+          <button disabled={!canScan} onClick={hasRunning?onScanMore:onScan}><RefreshCw/>{scanning?'Đang quét…':hasRunning?'Quét thêm máy':'Quét máy'}</button>
+          <button className="primary" disabled={!batchPairs.length||scanning||paused||stopping}
+            onClick={()=>{close();onStartBatch(batchPairs.map(p=>({device:p.device,excelKey:p.account.key})))}}>
+            <Play/>Bắt đầu {batchPairs.length} máy</button>
+        </>}>
+        <p>Gán tự động 1-1 từ danh sách <b>{groups[filter]}</b> ({runnable.length} tài khoản sẵn sàng). Mỗi máy chạy tiếp tiến độ đã lưu và tự nhận tài khoản kế tiếp khi xong.</p>
+        {!devices.length&&<p className="caution">Chưa tìm thấy máy. Hãy mở giả lập rồi bấm Quét máy.</p>}
+        {devices.length>0&&<>
+          <div className="batchToolbar">
+            <span>Đã chọn {selectedDevices.filter(d=>!machines[d]?.active).length}/{idleDevices.length} máy rảnh</span>
+            <button type="button" onClick={()=>setSelectedDevices(selectedDevices.length===idleDevices.length?[]:idleDevices)}>
+              {selectedDevices.length===idleDevices.length?'Bỏ chọn tất cả':'Chọn tất cả máy rảnh'}
+            </button>
+          </div>
+          <div className="batchDevices">{devices.map((device,i)=>{
+            const active=!!machines[device]?.active
+            const checked=!active&&selectedDevices.includes(device)
+            return <label key={device} className={active?'busy':''}>
+              <input type="checkbox" disabled={active} checked={checked}
+                onChange={e=>setSelectedDevices(prev=>e.target.checked?[...prev,device]:prev.filter(x=>x!==device))}/>
+              <span>Máy {String(i+1).padStart(2,'0')}</span>
+              <code>{device}</code>
+              <em>{active?'Đang bận':'Rảnh'}</em>
+            </label>
+          })}</div>
+          {batchPairs.length>0&&<div className="batchPreview">
+            {batchPairs.map(({device,account})=><div key={device}>
+              <span>Máy {String(devices.indexOf(device)+1).padStart(2,'0')}</span>
+              <b>{account.name}</b>
+              <small>{account.games}/{account.target||20} trận</small>
+            </div>)}
+          </div>}
+        </>}
+      </Prompt>}
     </section>
   </main>
-}
+})

@@ -44,7 +44,7 @@ function TextField({name,title,value,onChange,type='text',...props}){
 function IconAction({title,children,...props}){
   return <GlassButtonGroupItem aria-label={title} title={title} {...props}>{children}</GlassButtonGroupItem>
 }
-function LogPane({device, number, data, focus, toggle, notify, paused, stopping, scanning, start, manage, editLimit}){
+const LogPane=React.memo(function LogPane({device, number, data, focus, toggle, notify, paused, stopping, scanning, start, manage, editLimit}){
   const log=useRef(null), follow=useRef(true)
   useEffect(()=>{
     if(follow.current)log.current.scrollTop=log.current.scrollHeight
@@ -105,7 +105,7 @@ function LogPane({device, number, data, focus, toggle, notify, paused, stopping,
       <button className="logoutOne" disabled={blocked||['Đang đăng xuất','Dừng để đăng xuất','Đang dừng'].includes(data.status)} onClick={()=>manage('logout',device)}><LogOut/>Đăng xuất</button>
     </div>
   </section>
-}
+})
 let sequence=0
 function idleMachine(limit){
   return {games:0,limit,pendingLimit:true,status:'Sẵn sàng',active:false,lines:[]}
@@ -140,8 +140,10 @@ function App(){
   useEffect(()=>{
     if(page!=='accounts')return
     let active=true
-    rpc('history').then(rows=>{if(active)setHistory(rows)}).catch(e=>setNotice(e.message))
-    return ()=>{active=false}
+    const timer=setTimeout(()=>{
+      rpc('history').then(rows=>{if(active)setHistory(rows)}).catch(e=>setNotice(e.message))
+    },historyVersion?150:0)
+    return ()=>{active=false;clearTimeout(timer)}
   },[page,historyVersion])
   const [paused,setPaused]=useState(false),[stopping,setStopping]=useState(false)
   const [scanError,setScanError]=useState(''),[dirtyScan,setDirtyScan]=useState(false)
@@ -189,7 +191,9 @@ function App(){
           const working=e.assigned.includes(d)
           const name=e.labels?.[d]??e.label, manual=e.manualLimits?.[d]
           const checking=e.autoTribute&&!manual
-          return [d,append({...current,games:e.savedGames??0,limit:manual??e.limit,pendingLimit:checking,paused:false,
+          const devGames=e.savedGamesMap?.[d]??e.savedGames??0
+          const devLimit=e.limitsMap?.[d]??manual??e.limit
+          return [d,append({...current,games:devGames,limit:devLimit,pendingLimit:checking,paused:false,
             name,label:name,manual:!!manual,nextLimit:null,number:null,total:null,gate:null,active:working,
             status:working?(checking?'Đang kiểm tra nhiệm vụ':'Đang chạy'):'Không có lượt'},working?'Đang kiểm tra tiến độ đã lưu…':'Không còn tài khoản để phân cho máy này.')]
         })))
@@ -271,6 +275,15 @@ function App(){
       if(!await ask()){setNotice('Đã hủy yêu cầu bắt đầu.');return}
       await rpc('start',{confirmed:true,direct:true,config:cfg,devices,device,manualLimits,excelKey:account?.key,
         label:device?labelRef.current.trim():undefined})
+    }catch(e){setNotice(e.message)}finally{starting.current=false}
+  }
+  async function startBatch(assignments){
+    if(scanning||paused||stopping||starting.current||!devices.length||!assignments?.length)return
+    if(!settingsOK||dirtyScan){setPage('settings');setNotice(dirtyScan?'Hãy quét lại sau khi thay đổi kết nối.':'Kiểm tra lại cấu hình.');return}
+    starting.current=true
+    try{
+      await rpc('start_batch',{confirmed:true,config:cfg,devices,assignments})
+      setPage('monitor')
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
   async function manage(op,device){
@@ -360,7 +373,7 @@ function App(){
     </main>}
     {page==='accounts'&&<AccountHistory rows={history} machines={machines} devices={devices}
       paused={paused} stopping={stopping} scanning={scanning} excelBusy={excelBusy}
-      rpc={rpc} notify={setNotice} onStart={start} onScan={()=>scan(true)?.catch(()=>{})} onScanMore={()=>scan(true,true)?.catch(()=>{})}
+      rpc={rpc} notify={setNotice} onStart={start} onStartBatch={startBatch} onScan={()=>scan(true)?.catch(()=>{})} onScanMore={()=>scan(true,true)?.catch(()=>{})}
       onExcel={async(op,data)=>{
         setExcelBusy(true)
         try{if(!await rpc(op,data))setExcelBusy(false)}

@@ -477,7 +477,7 @@ class Bridge(QObject):
         if op == "pause" and self.running and not tool.STOP_BOT:
             tool.PAUSE_BOT = not tool.PAUSE_BOT
             return tool.PAUSE_BOT
-        if self.scanning or (self.running and op != "scan_more" and not (op=="start" and device)):
+        if self.scanning or (self.running and op not in ("scan_more", "start_batch") and not (op=="start" and device)):
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất.")
         if op == "browse":
             return QFileDialog.getOpenFileName(self.parent(), "Chọn ADB", "", "ADB (adb.exe)")[0]
@@ -491,8 +491,8 @@ class Bridge(QObject):
             self.scanning = True
             threading.Thread(target=self.scan, args=(adb, ports, op == "scan_more"), daemon=True).start()
             return
-        if op == "start" and self.devices and data.get("confirmed") is True:
-            if device in self.running or (self.running and (tool.STOP_BOT or tool.PAUSE_BOT)):
+        if op in ("start", "start_batch") and self.devices and data.get("confirmed") is True:
+            if (self.running and (tool.STOP_BOT or tool.PAUSE_BOT)) or (op == "start" and device in self.running):
                 raise ValueError("Máy đang bận hoặc phiên đang tạm dừng.")
             if self.devices != data["devices"]:
                 raise ValueError("Danh sách máy đã thay đổi. Hãy quét lại.")
@@ -511,6 +511,63 @@ class Bridge(QObject):
                     raise ValueError
             except (TypeError, ValueError, KeyError):
                 raise ValueError("Kiểm tra lại số trận, tọa độ và ngưỡng nhận diện.") from None
+            limit = config["gioi_han_tran"]
+            if op == "start_batch":
+                pairs = data.get("assignments")
+                if not isinstance(pairs, list) or not pairs:
+                    raise ValueError("Hãy chọn ít nhất một máy và tài khoản.")
+                batch_devs = [p.get("device") for p in pairs if isinstance(p, dict)]
+                batch_keys = [p.get("excelKey") for p in pairs if isinstance(p, dict)]
+                if len(batch_devs) != len(pairs) or len(batch_keys) != len(pairs):
+                    raise ValueError("Danh sách gán máy không hợp lệ.")
+                if len(set(batch_devs)) != len(batch_devs) or len(set(batch_keys)) != len(batch_keys):
+                    raise ValueError("Không được chọn trùng máy hoặc trùng tài khoản.")
+                if any(d not in self.devices or d in self.running for d in batch_devs):
+                    raise ValueError("Có máy không hợp lệ hoặc đang bận.")
+                if any(k in self.active_runs.values() for k in batch_keys):
+                    raise ValueError("Có tài khoản đang chạy trên máy khác.")
+                if not self.running:
+                    tool.STOP_BOT = tool.PAUSE_BOT = False
+                labels, saved_games, limits_map, per_device_cfg = {}, {}, {}, {}
+                with self.excel_lock:
+                    active_keys = set(self.active_runs.values())
+                    for dev, key in zip(batch_devs, batch_keys):
+                        name, games, saved_limit = start_imported_run(key, dev, active_keys, None)
+                        secret = account_password(key)
+                        active_keys.add(key)
+                        self.active_runs[dev] = key
+                        dev_limit = saved_limit or limit
+                        labels[dev] = name
+                        saved_games[dev] = games
+                        limits_map[dev] = dev_limit
+                        per_device_cfg[dev] = {
+                            **config,
+                            "label": name,
+                            "progress_key": key,
+                            "saved_games": games,
+                            "excel_account": True,
+                            "excel_credentials": (name, secret),
+                            "gioi_han_tran": dev_limit,
+                            "default_limit": limit,
+                            "auto_excel_chain": True,
+                            "on_tribute": self.on_tribute,
+                        }
+                self.running.update(batch_devs)
+                self.deliver(dict(kind="start", devices=self.devices, targets=batch_devs, assigned=batch_devs,
+                                  individual=False, autoTribute=True, limit=limit,
+                                  labels=labels, savedGamesMap=saved_games, limitsMap=limits_map,
+                                  manualLimits={}, total=0, completed=0))
+                for i, d in enumerate(self.devices, 1):
+                    if d in per_device_cfg:
+                        self.cancel[d] = threading.Event()
+                        self.pauses[d] = threading.Event()
+                        q = SimpleQueue()
+                        local = {**per_device_cfg[d], "stop_event": self.cancel[d],
+                                 "pause_event": self.pauses[d], "individual": False,
+                                 "limit_requests": q}
+                        self.limit_requests[d] = (local["label"], q)
+                        threading.Thread(target=self.worker, args=(d, i, local), daemon=True).start()
+                return
             direct = self.account_file is None or data.get("direct") is True
             names = [] if direct else parse_names(self.account_text())
             limit = config["gioi_han_tran"]
