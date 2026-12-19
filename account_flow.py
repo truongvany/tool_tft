@@ -97,9 +97,12 @@ def _enter_riot_field(bot, x_960, y_540, text):
     bot.sleep_and_check(.6)
     tool.run_adb(["-s", bot.port, "shell", "input", "keyevent", "123", *(["67"] * 36)],
                  capture_output=True, timeout=10)
-    bot.sleep_and_check(.2)
-    _adb_input_text(bot, text)
-    bot.sleep_and_check(.6)
+    bot.sleep_and_check(.35)
+    for i in range(0, len(text), 8):
+        _adb_input_text(bot, text[i:i + 8])
+        if i + 8 < len(text):
+            bot.sleep_and_check(.06)
+    bot.sleep_and_check(.7)
 
 
 def _fill_riot_form(bot, username, password):
@@ -179,11 +182,11 @@ class Handoff:
                             bot.log("Chưa gửi được đăng nhập vì nút chưa đỏ. Sẽ thử lại...")
                     else:
                         bot.log("Đang chờ bạn hoàn tất đăng nhập Riot.")
-                if credentials and filled and screen == "form" and _login_error_visible(bot.screen_img):
+                if credentials and (filled or saw_form) and _login_error_visible(bot.screen_img):
                     error_frames += 1
                     if error_frames >= 2 and not tool.is_paused(bot):
                         _clear_riot_form(bot)
-                        bot.log(f"Lỗi đăng nhập tài khoản {credentials[0]} (sai thông tin). Đã xóa ô nhập để đổi tài khoản.")
+                        bot.log(f"Lỗi đăng nhập tài khoản {credentials[0]} (sai thông tin). Đã chuyển sang tab Lỗi và đổi tài khoản.")
                         return "invalid"
                 else:
                     error_frames = 0

@@ -951,10 +951,10 @@ class AutoBot:
                     self.log("Chưa xác nhận được nhiệm vụ. Tự kiểm tra lại sau 3 giây.")
                     self.sleep_and_check(3)
                     continue
+                played = min(20, max(0, played))
                 remaining = 20 - played
-                if not self.config.get("progress_key"):
-                    self.sotran = 0
-                self.gioi_han_tran = self.sotran + remaining
+                self.sotran = played
+                self.gioi_han_tran = 20
                 self.started, self.action, self.result_seen = None, 0, False
                 self._save()
                 if on_tribute:

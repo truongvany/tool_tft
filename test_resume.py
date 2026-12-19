@@ -50,7 +50,7 @@ class ResumeTests(unittest.TestCase):
             bot.chay_tu_choi()
         self.assertEqual([c.args for c in bot.click.call_args_list],
                          [(10,10), (10,10), (5,5), (6,6)])
-        self.assertEqual(bot.gioi_han_tran, 1)
+        self.assertEqual((bot.sotran, bot.gioi_han_tran), (20, 20))
         self.assertEqual(bot._tribute_progress.call_count, 2)
         bot.config["on_tribute"].assert_called_once_with(bot)
 

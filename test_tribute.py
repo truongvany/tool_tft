@@ -1,4 +1,4 @@
-﻿"""Simulated landscape frames and ADB-free mission flow."""
+"""Simulated landscape frames and ADB-free mission flow."""
 import unittest
 from unittest.mock import Mock, patch
 
@@ -86,13 +86,13 @@ class TributeTests(unittest.TestCase):
             bot, fallback, received = self.run_bot(9, prior)
             fallback.assert_not_called()
             received.assert_called_once_with(bot)
-            self.assertEqual(bot.gioi_han_tran, prior + 11)
+            self.assertEqual((bot.sotran, bot.gioi_han_tran), (9, 20))
             self.assertEqual([c.args for c in bot.click.call_args_list],
                              [(1400,560), (146,49), (3,3)])
 
     def test_completed_returns_without_playing(self):
         bot, fallback, received = self.run_bot(20)
-        self.assertEqual((bot.sotran, bot.gioi_han_tran), (0, 0))
+        self.assertEqual((bot.sotran, bot.gioi_han_tran), (20, 20))
         self.assertEqual(bot.click.call_count, 2)
         fallback.assert_not_called()
 
@@ -112,7 +112,7 @@ class TributeTests(unittest.TestCase):
     def test_wait_for_stable_reading(self, read):
         bot, fallback, received = self.run_bot(9)
         self.assertEqual(read.call_count, 3)
-        self.assertEqual(bot.gioi_han_tran, 11)
+        self.assertEqual((bot.sotran, bot.gioi_han_tran), (9, 20))
 
     @patch("tool.run_adb", side_effect=AssertionError("Unexpected ADB call"))
     @patch("tribute._counter", return_value=None)
@@ -149,7 +149,7 @@ class TributeTests(unittest.TestCase):
             bot.chay_tu_choi()
         self.assertEqual([c.args for c in bot.click.call_args_list[:4]],
                          [(840,337), (86,30), play, start])
-        self.assertEqual((bot.sotran, bot.gioi_han_tran), (11, 11))
+        self.assertEqual((bot.sotran, bot.gioi_han_tran), (20, 20))
         self.assertIsNone(next(frames, None))
         received.assert_called_once_with(bot)
         fallback.assert_not_called()
