@@ -78,23 +78,53 @@ def _login_error_visible(img):
     return float(purple.mean()) > 0.004
 
 
+def _submit_is_red(img):
+    """Return True only when the Riot/VNG submit arrow button is enabled (solid red)."""
+    if img is None or img.size == 0:
+        return False
+    h, w = img.shape[:2]
+    roi = img[int(h * 0.74):int(h * 0.94), int(w * 0.86):int(w * 0.97)]
+    b = roi[:, :, 0].astype(np.int16)
+    g = roi[:, :, 1].astype(np.int16)
+    r = roi[:, :, 2].astype(np.int16)
+    red = (r > 160) & ((r - g) > 80) & ((r - b) > 80)
+    return float(red.mean()) > 0.20
+
+
+def _enter_riot_field(bot, x_960, y_540, text):
+    x, y = _scale_pt(bot, x_960, y_540)
+    bot.click(x, y)
+    bot.sleep_and_check(.6)
+    tool.run_adb(["-s", bot.port, "shell", "input", "keyevent", "123", *(["67"] * 36)],
+                 capture_output=True, timeout=10)
+    bot.sleep_and_check(.2)
+    _adb_input_text(bot, text)
+    bot.sleep_and_check(.6)
+
+
 def _fill_riot_form(bot, username, password):
     # Measured on 960x540 Riot/VNG sign-in form:
     # Username box: x=56..469, y=183..254 -> (262, 218)
     # Password box: x=492..905, y=183..254 (avoid eye icon on right) -> (680, 218)
     # Red arrow submit button: x=827..949, y=394..525 -> (888, 458)
-    ux, uy = _scale_pt(bot, 262, 218)
-    px, py = _scale_pt(bot, 680, 218)
     sx, sy = _scale_pt(bot, 888, 458)
-    bot.click(ux, uy)
-    bot.sleep_and_check(.4)
-    _adb_input_text(bot, username)
-    bot.sleep_and_check(.4)
-    bot.click(px, py)
-    bot.sleep_and_check(.4)
-    _adb_input_text(bot, password)
-    bot.sleep_and_check(.6)
-    bot.click(sx, sy)
+    bot.sleep_and_check(.5)
+    for attempt in range(3):
+        if tool.should_stop(bot) or tool.is_paused(bot):
+            return False
+        _enter_riot_field(bot, 262, 218, username)
+        if tool.should_stop(bot) or tool.is_paused(bot):
+            return False
+        _enter_riot_field(bot, 680, 218, password)
+        bot.sleep_and_check(.5)
+        for _ in range(2):
+            if bot.chup() and _submit_is_red(bot.screen_img):
+                bot.click(sx, sy)
+                return True
+            bot.sleep_and_check(.5)
+        if attempt < 2:
+            bot.log("Nút đăng nhập chưa đỏ (có thể thiếu ô do giật lag). Đang nhập lại...")
+    return False
 
 
 class Handoff:
@@ -139,12 +169,14 @@ class Handoff:
                         continue
                     opened = True
                     bot.log("Đã mở Đăng nhập." if credentials else "Đã mở Đăng nhập. Bạn nhập thông tin trực tiếp trong Riot.")
-                if screen == "form" and not saw_form:
+                if screen == "form" and (not saw_form or (credentials and not filled)):
                     saw_form = True
                     if credentials and not filled:
-                        filled = True
-                        _fill_riot_form(bot, credentials[0], credentials[1])
-                        bot.log("Đã điền tài khoản và mật khẩu. Đang chờ đăng nhập Riot...")
+                        if _fill_riot_form(bot, credentials[0], credentials[1]):
+                            filled = True
+                            bot.log("Đã điền đủ tài khoản, mật khẩu và bấm nút đăng nhập đỏ. Đang chờ Riot...")
+                        else:
+                            bot.log("Chưa gửi được đăng nhập vì nút chưa đỏ. Sẽ thử lại...")
                     else:
                         bot.log("Đang chờ bạn hoàn tất đăng nhập Riot.")
                 if credentials and filled and screen == "form" and _login_error_visible(bot.screen_img):
