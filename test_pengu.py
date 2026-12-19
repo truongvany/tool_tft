@@ -40,6 +40,42 @@ class PenguTests(unittest.TestCase):
         bot.chup = capture
         bot.chay_tu_choi()
 
+    def test_open_journey_from_lobby_before_play_and_skip_once(self):
+        lobby = frame(journey_label=(86,120), journey_book=(57,119))
+        tile = self.bot._resize_template(cv2.imread("choi.png"))
+        h, w = tile.shape[:2]
+        lobby[420:420+h,650:650+w] = tile
+        journey = frame(**self.back)
+        journey[420:420+h,650:650+w] = tile
+        skip = frame(**self.back, skip_title=(449,113), skip=(459,375))
+        tick = frame(**self.back, confirm_title=(350,194), confirm_tick=(535,311))
+        self.play([lobby, lobby, journey, skip, tick, tick, lobby])
+        self.assertEqual([c.args for c in self.bot.click.call_args_list],
+                         [(156,132), (916,74), (522,392), (559,327)])
+        self.bot._tribute_progress.assert_called_once()
+        self.assertEqual(self.bot.sotran, 0)
+
+    def test_shop_covers_gear_until_blank_tap_works(self):
+        shop = frame(shop_hint=(394,221), shop_guide=(316,223), shop_odds=(683,213))
+        board = frame(opponent=(869,103), fight=(870,351), gear=(793,12))
+        self.bot.pengu_step = "pengu_loading"
+        self.bot.started = None
+        self.bot.click.side_effect = lambda *args: setattr(tool, "STOP_BOT", True)
+        with (patch.object(tool, "run_adb", return_value=Mock(returncode=0)) as adb,
+              patch.object(tool.time, "monotonic", side_effect=lambda: self.clock)):
+            self.clock = 0
+            self.bot.sleep_and_check.side_effect = lambda delay: setattr(self, "clock", self.clock + delay)
+            self.play([shop, shop, shop, board])
+        self.assertEqual([c.args[0][-3:] for c in adb.call_args_list],
+                         [["tap","480","378"], ["tap","614","389"]])
+        self.bot.click.assert_called_once_with(812,31)
+        self.assertIsNone(self.bot.started)
+        self.assertEqual(self.bot.sotran, 0)
+
+    def test_shop_odds_alone_never_trigger_tutorial(self):
+        self.bot.chup = lambda: setattr(self.bot, "screen_img", frame(shop_odds=(683,213))) or True
+        self.assertNotEqual(self.bot._screen()[0], "pengu_shop")
+
     def test_inset_settings_overrides_board_and_gear(self):
         image = frame(opponent=(869,103), fight=(870,351), gear=(793,12))
         self.bot.pengu_step = "pengu_settings"

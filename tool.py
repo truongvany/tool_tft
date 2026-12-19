@@ -86,6 +86,7 @@ class AutoBot:
         self.pause_event = (config or {}).get('pause_event')
         self.port = port
         self.pengu_step = None
+        self.journey_done = False
         self.sotran = 0
         self.action = 0
         self.surrender_sent = False
@@ -465,7 +466,7 @@ class AutoBot:
             tick = match_exit.dialog_button(self.screen_img, "xacnhan")
             if tick:
                 return "pengu_jump_ok", tick[1]
-        stage, target = lobby_overlay(self.screen_img, self.pengu_step)
+        stage, target = lobby_overlay(self.screen_img, self.pengu_step, journey_done=self.journey_done)
         if stage:
             return stage, target
         if loading_screen(self.screen_img):
@@ -480,6 +481,8 @@ class AutoBot:
             if not button and tribute.icon_position(self.screen_img):
                 button = tribute.play_position(self.screen_img)
             if button and button[0] > .6*w and button[1] > .65*h:
+                if self.pengu_step == "pengu_skip_ok":
+                    self.journey_done = True
                 self.pengu_step = None
                 return "choi", button
             return "pengu_wait", None
@@ -758,10 +761,12 @@ class AutoBot:
                  "news_close": "Đóng bảng tin bằng nút × rồi tìm lại CHƠI.",
                  "pengu_loading": "Đang tải hướng dẫn Pengu. Không tính trận này.",
                  "pengu_clear": "Pengu • Chạm chỗ trống để đóng thẻ.",
+                 "pengu_shop": "Pengu • Đã thấy thẻ tướng. Chạm vùng trống dưới lời nhắc.",
                  "pengu_settings": "Pengu • Mở Cài đặt.",
                  "pengu_jump": "Pengu • NHẢY TRẬN.",
                  "pengu_jump_ok": "Pengu • Xác nhận nhảy trận.",
                  "pengu_continue": "Pengu • TIẾP TỤC.",
+                 "pengu_open": "Mở Hành trình Pengu từ sảnh để bỏ qua hướng dẫn.",
                  "pengu_map": "Pengu • Bấm bỏ qua dưới thanh pin.",
                  "pengu_skip": "Pengu • BỎ QUA.",
                  "pengu_skip_ok": "Pengu • Xác nhận bỏ qua hành trình.",
@@ -777,6 +782,7 @@ class AutoBot:
                  "result": "Kết quả • CHƠI LẠI"}
         previous = None
         last_click = {}
+        shop_taps = 0
         back_attempts = {}
         login_stage = None
         on_phase = self.config.get("on_phase")
@@ -818,9 +824,21 @@ class AutoBot:
             if stage.startswith("pengu_") or stage == "news_close":
                 if stage == "pengu_loading":
                     self.pengu_step = stage
-                elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= 4:
+                elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= (2 if stage == "pengu_shop" else 4):
                     if not should_stop(self) and not is_paused(self):
-                        if self.click(*pos) is False:
+                        if stage == "pengu_shop":
+                            if shop_taps % 2:
+                                w, h = self._screen_size
+                                pos = (round(.64*w), round(.72*h))
+                            # A short Android tap avoids dragging on the board.
+                            sent = run_adb(["-s", self.port, "shell", "input", "tap",
+                                            str(pos[0]), str(pos[1])]).returncode == 0
+                            if sent:
+                                shop_taps += 1
+                                self.log(f"Pengu • Đã chạm {pos}. Kiểm tra lại nút Cài đặt.")
+                        else:
+                            sent = self.click(*pos)
+                        if sent is False:
                             if not should_stop(self) and not is_paused(self):
                                 self.log("Chạm không thành công. Đang quét lại màn hình.")
                             self.sleep_and_check(1)
