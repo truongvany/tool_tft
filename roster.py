@@ -176,7 +176,7 @@ def claim_next_excel_account(device, active):
         db.execute("BEGIN IMMEDIATE")
         rows = db.execute("""SELECT r.task, r.name, r.games, r.target, a.secret
                              FROM runs r JOIN excel_accounts a USING(task)
-                             WHERE r.status!='done'
+                             WHERE r.status!='done' AND r.status NOT LIKE 'Lỗi%'
                              ORDER BY CASE WHEN r.status='Chưa chạy' THEN 0 ELSE 1 END, r.rowid ASC""").fetchall()
         for task, name, games, target, secret in rows:
             if task in active:

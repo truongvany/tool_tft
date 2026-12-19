@@ -45,7 +45,7 @@ function Prompt({title,close,children,action}){
 }
 
 const pageSize=100
-export default function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onScan,onExcel,onPause}){
+export default function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onScan,onScanMore,onExcel,onPause}){
   const [filter,setFilter]=useState(0)
   const [query,setQuery]=useState('')
   const [page,setPage]=useState(0)
@@ -69,7 +69,8 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
   const pages=Math.ceil(visible.length/pageSize)
   const current=Math.min(page,Math.max(0,pages-1))
   const start=current*pageSize
-  const canScan=!scanning&&!devices.some(d=>machines[d]?.active)
+  const hasRunning=devices.some(d=>machines[d]?.active)
+  const canScan=!scanning
   const hasActive=rows.some(r=>r.active)
   const close=()=>setModal(null)
   async function remove(){
@@ -186,7 +187,7 @@ export default function AccountHistory({rows,machines,devices,paused,stopping,sc
         <p className="caution">Mật khẩu và tiến độ đã lưu cũng sẽ bị xóa. Không thể hoàn tác.</p>
       </Prompt>}
       {modal?.kind==='assign'&&<Prompt title="Chọn máy" close={close}
-        action={<button disabled={!canScan} onClick={onScan}><RefreshCw/>{scanning?'Đang quét…':'Quét máy'}</button>}>
+        action={<button disabled={!canScan} onClick={hasRunning?onScanMore:onScan}><RefreshCw/>{scanning?'Đang quét…':hasRunning?'Quét thêm máy':'Quét máy'}</button>}>
         <p>Chọn máy đang ở sảnh (hoặc màn hình đăng nhập). Bot sẽ tự đăng xuất và đăng nhập <b>{modal.row.name}</b>.</p>
         {!devices.length&&<p className="caution">Chưa tìm thấy máy. Hãy mở giả lập rồi bấm Quét máy.</p>}
         <div className="deviceChoices">{devices.map((device,i)=>

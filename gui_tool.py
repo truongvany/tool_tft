@@ -64,7 +64,14 @@ class Bridge(QObject):
             self.excel_busy = False
         elif event["kind"] == "devices":
             self.scanning = False
-            self.devices = list(dict.fromkeys(event["devices"]))
+            scanned = list(dict.fromkeys(event["devices"]))
+            if event.get("append"):
+                existing = set(self.devices)
+                added = [d for d in scanned if d not in existing]
+                self.devices = list(self.devices) + added
+                event["added"] = added
+            else:
+                self.devices = scanned
             event["devices"] = self.devices
             event["personalLimits"] = {d:self.device_limits[d] for d in self.devices if d in self.device_limits}
         elif event["kind"] == "limit" and event["limit"] > 0:
@@ -93,13 +100,13 @@ class Bridge(QObject):
                 tool.PAUSE_BOT = False
         self.update.emit(json.dumps(event, ensure_ascii=False))
 
-    def scan(self, adb, ports):
+    def scan(self, adb, ports, append=False):
         try:
             tool.set_adb_path(adb)
             devices = tool.get_active_devices(custom_ports=ports or None)
-            event = dict(kind="devices", devices=devices)
+            event = dict(kind="devices", devices=devices, append=append)
         except Exception as exc:
-            event = dict(kind="devices", devices=[], error=str(exc))
+            event = dict(kind="devices", devices=[], append=append, error=str(exc))
         self.received.emit(event)
 
     def on_tribute(self, bot):
@@ -137,6 +144,25 @@ class Bridge(QObject):
                 self.received.emit(dict(kind="history"))
             self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
                                     text=text.removeprefix(f"[TAB {index} - {device}] "), games=bot.sotran))
+        def apply_next_excel(nxt):
+            nonlocal task, completed_excel, last_count, local_cfg
+            next_key, next_name, next_games, next_target, next_secret = nxt
+            task = next_key
+            completed_excel = False
+            last_count = None
+            local_cfg = {**local_cfg, "progress_key": next_key, "label": next_name,
+                         "saved_games": next_games, "excel_account": True,
+                         "gioi_han_tran": next_target or default_limit}
+            local_cfg.pop("manual_limit", None)
+            if "limit_requests" in local_cfg:
+                q = SimpleQueue()
+                local_cfg["limit_requests"] = q
+                self.limit_requests[device] = (next_name, q)
+            self.received.emit(dict(kind="label", device=device, name=next_name))
+            self.received.emit(dict(kind="limit", device=device, limit=local_cfg["gioi_han_tran"],
+                                    games=next_games, manual=False))
+            self.received.emit(dict(kind="history"))
+            return (next_name, next_secret)
         try:
             status = "Đã dừng"
             next_creds = None
@@ -144,18 +170,27 @@ class Bridge(QObject):
                 bot = tool.AutoBot(device, index, log_callback=log, config=local_cfg)
                 if task:
                     bot._restore()
-                if next_creds:
+                creds = next_creds or local_cfg.pop("excel_credentials", None)
+                if creds:
                     flow = Handoff(bot, self.received.emit)
-                    if not flow.login(credentials=next_creds) or tool.should_stop(bot):
+                    if not next_creds and (not flow.logout() or tool.should_stop(bot)):
                         break
-                    flow.phase("Đang chạy")
                     next_creds = None
-                elif local_cfg.get("excel_credentials"):
-                    creds = local_cfg.pop("excel_credentials")
-                    flow = Handoff(bot, self.received.emit)
-                    if not flow.logout() or tool.should_stop(bot):
-                        break
-                    if not flow.login(credentials=creds) or tool.should_stop(bot):
+                    login_res = flow.login(credentials=creds)
+                    if login_res == "invalid":
+                        if task:
+                            update_run(task, bot.sotran if bot else local_cfg.get("saved_games", 0),
+                                       "Lỗi đăng nhập")
+                            self.received.emit(dict(kind="history"))
+                        nxt = self.claim_next_excel(device) if local_cfg.get("auto_excel_chain") else None
+                        if not nxt:
+                            self.active_runs.pop(device, None)
+                            bot.log("Lỗi đăng nhập · Không còn tài khoản khả dụng.")
+                            status = "Lỗi đăng nhập"
+                            break
+                        next_creds = apply_next_excel(nxt)
+                        continue
+                    if not login_res or tool.should_stop(bot):
                         break
                     flow.phase("Đang chạy")
                 resume_logout = bool(task and bot.sotran >= bot.gioi_han_tran)
@@ -178,23 +213,7 @@ class Bridge(QObject):
                     bot.log("done · Đã đăng xuất và dừng máy.")
                     status = "done"
                     break
-                next_key, next_name, next_games, next_target, next_secret = nxt
-                task = next_key
-                completed_excel = False
-                last_count = None
-                local_cfg = {**local_cfg, "progress_key": next_key, "label": next_name,
-                             "saved_games": next_games, "excel_account": True,
-                             "gioi_han_tran": next_target or default_limit}
-                local_cfg.pop("manual_limit", None)
-                if "limit_requests" in local_cfg:
-                    q = SimpleQueue()
-                    local_cfg["limit_requests"] = q
-                    self.limit_requests[device] = (next_name, q)
-                self.received.emit(dict(kind="label", device=device, name=next_name))
-                self.received.emit(dict(kind="limit", device=device, limit=local_cfg["gioi_han_tran"],
-                                        games=next_games, manual=False))
-                self.received.emit(dict(kind="history"))
-                next_creds = (next_name, next_secret)
+                next_creds = apply_next_excel(nxt)
             while roster and not tool.STOP_BOT and not cancelled.is_set():
                 job = roster.current(device)
                 if not job:
@@ -458,11 +477,11 @@ class Bridge(QObject):
         if op == "pause" and self.running and not tool.STOP_BOT:
             tool.PAUSE_BOT = not tool.PAUSE_BOT
             return tool.PAUSE_BOT
-        if self.scanning or (self.running and not (op=="start" and device)):
+        if self.scanning or (self.running and op != "scan_more" and not (op=="start" and device)):
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất.")
         if op == "browse":
             return QFileDialog.getOpenFileName(self.parent(), "Chọn ADB", "", "ADB (adb.exe)")[0]
-        if op == "scan":
+        if op in ("scan", "scan_more"):
             ports = [p.strip() for p in data["ports"].split(",") if p.strip()]
             if any(not p.isdecimal() or not 1 <= int(p) <= 65535 for p in ports):
                 raise ValueError("Cổng MuMu phải nằm trong khoảng 1–65535.")
@@ -470,7 +489,7 @@ class Bridge(QObject):
             if Path(adb).name.lower() not in ("adb", "adb.exe", "adb_server.exe"):
                 raise ValueError("Hãy chọn đúng tệp adb.exe.")
             self.scanning = True
-            threading.Thread(target=self.scan, args=(adb, ports), daemon=True).start()
+            threading.Thread(target=self.scan, args=(adb, ports, op == "scan_more"), daemon=True).start()
             return
         if op == "start" and self.devices and data.get("confirmed") is True:
             if device in self.running or (self.running and (tool.STOP_BOT or tool.PAUSE_BOT)):

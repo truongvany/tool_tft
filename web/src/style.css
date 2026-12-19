@@ -7,7 +7,7 @@
 body{margin:0;background:#102935;font:14px/1.48 'Inter Variable','Segoe UI',sans-serif;overflow:hidden}
 button{font-family:inherit}
 button:enabled{cursor:pointer}
-.shell{position:relative;isolation:isolate;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh;padding:clamp(17px,3.4vh,34px) clamp(22px,3.35vw,58px);gap:clamp(12px,2.7vh,26px);color:white}
+.shell{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;width:100%;height:100dvh;padding:clamp(17px,3.4vh,34px) clamp(22px,3.35vw,58px);gap:clamp(12px,2.7vh,26px);color:white;overflow:hidden;box-sizing:border-box}
 .scene,.shade{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .scene{object-fit:cover;object-position:62% 46%;z-index:-3}
 .shade{z-index:-2;background:linear-gradient(180deg,rgba(5,21,33,.44),transparent 21%,transparent 73%,rgba(1,16,25,.60)),linear-gradient(90deg,rgba(4,23,32,.39) 0%,rgba(6,26,35,.18) 42%,transparent 67%)}
@@ -33,11 +33,11 @@ header,footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center
 .notice i{color:#b8cdd5}
 .notice i.live{color:var(--good)}
 .pages{gap:14px;font-size:13px;font-variant-numeric:tabular-nums}
-.dashboard{display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px;min-height:0}
+.dashboard{display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px;min-height:0;min-width:0}
 .tools,.deviceHead,.progress,.sheetHead{justify-content:space-between;gap:12px}
 .tools h1,.sheet h1{font-size:clamp(22px,2.1vw,32px);line-height:1.25;font-weight:640;letter-spacing:-.045em}
 .tools small{font-size:15px;font-weight:450;letter-spacing:-.015em;opacity:.8}
-.actions{gap:10px}
+.actions{gap:10px;flex-wrap:wrap;justify-content:flex-end}
 .terminals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:15px;min-height:0}
 .terminals.n1{grid-template-columns:1fr}
 .device,.sheet{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:22px;min-height:0}
@@ -80,7 +80,7 @@ header,footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center
 .entry .success{color:#90eace}
 .entry .waiting{color:#fbd098}
 .caret{display:inline-block;height:1em;width:6px;margin-left:6px;background:#84b4bd;vertical-align:middle}
-.formPage{display:grid;place-items:center;min-height:0}
+.formPage{display:grid;place-items:center;min-height:0;min-width:0}
 .sheet{max-height:100%;width:min(100%,800px);padding:clamp(20px,3vw,36px);overflow-x:hidden;overflow-y:auto;scrollbar-width:none}
 .sheetHead{margin-bottom:22px}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}
@@ -160,12 +160,12 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 [data-theme=light] .history .state1{--state:#135d99}
 .historyList{overflow:auto;min-height:0;scrollbar-gutter:stable}
 .history table{width:100%;table-layout:fixed;border-spacing:0;border-collapse:separate;font-size:13px;text-align:left}
-.history .indexCol{width:6%}.history .passCol{width:18%}.history .gameCol{width:12%}.history .stateCol{width:15%}
-.history .timeCol{width:11%}.history .actionCol{width:166px}
+.history .indexCol{width:54px}.history .passCol{width:16%}.history .gameCol{width:12%}.history .stateCol{width:15%}
+.history .timeCol{width:104px}.history .actionCol{width:232px}
 .history th,.history td{padding:10px;overflow-wrap:anywhere}
-.history th{position:sticky;top:0;z-index:1;background:var(--table);color:var(--muted);font-size:12px;font-weight:600;text-align:left}
+.history th{position:sticky;top:0;z-index:1;background:var(--table);color:var(--muted);font-size:12px;font-weight:600;text-align:left;white-space:nowrap}
 .history tr>:first-child{text-align:center;padding-inline:2px}
-.history tr>:last-child{text-align:right;padding-right:6px}
+.history tr>:last-child{text-align:right;padding-right:10px}
 .historyRow{--user:hsl(var(--hue) 83% 76%);background:linear-gradient(90deg,color-mix(in srgb,var(--user) 5%,transparent),transparent 55%)}
 .historyRow td{border-bottom:1px solid var(--line);height:66px}
 [data-theme=light] .historyRow{--user:hsl(var(--hue) 76% 30%)}
@@ -176,8 +176,8 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .runName code,.historyRow small,.noSecret,.runGames{color:var(--muted);font-size:12px}
 .passwordCell{gap:4px;justify-content:space-between}
 .passwordCell code{white-space:pre-wrap;user-select:text;min-width:0}
-.passwordCell button,.accountActions button{min-width:29px;min-height:29px;padding:0 6px;border-radius:8px;color:var(--muted)}
-.accountActions{justify-content:flex-end;gap:5px}
+.passwordCell button,.accountActions button{min-width:29px;min-height:29px;padding:0 8px;border-radius:8px;color:var(--muted);flex-shrink:0}
+.accountActions{justify-content:flex-end;gap:6px;flex-wrap:nowrap}
 .accountActions button:not(.danger){color:var(--ink);font-size:12px}
 .accountActions button.danger{border-color:transparent;background:transparent}
 .runGames strong{color:var(--ink);font-size:15px;font-weight:650}
@@ -212,10 +212,11 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
  .historyTitle{gap:6px}.historyTitle button{font-size:12px;padding:0 8px}
  .historyTotal{min-height:39px;padding:5px 2px;font-size:12px}
 }
-@media(max-width:980px){
- .history .actionCol{width:78px}.history .timeCol{width:13%}
+@media(max-width:1060px){
+ .history .actionCol{width:112px}.history .timeCol{width:96px}
  .accountActions span{display:none}
- .history .stateCol{width:16%}.history .passCol{width:19%}
+ .accountActions button{padding:0 6px}
+ .history .stateCol{width:16%}.history .passCol{width:18%}
  .historyFilters{column-gap:9px}
  .historyFilters button span{padding-inline:4px}
  .runName b,.runState,.passwordCell code{font-size:12px}

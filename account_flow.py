@@ -2,6 +2,7 @@
 import threading
 import uuid
 
+import numpy as np
 import tool
 from screen_markers import account_screen, loading_screen, menu_target, reconnect_target, lobby_overlay
 
@@ -50,6 +51,33 @@ def _scale_pt(bot, x_960, y_540):
     return round(x_960 * w / 960), round(y_540 * h / 540)
 
 
+def _clear_riot_box(bot, x_960, y_540, count=36):
+    x, y = _scale_pt(bot, x_960, y_540)
+    bot.click(x, y)
+    bot.sleep_and_check(.25)
+    tool.run_adb(["-s", bot.port, "shell", "input", "keyevent", "123", *(["67"] * count)],
+                 capture_output=True, timeout=10)
+    bot.sleep_and_check(.2)
+
+
+def _clear_riot_form(bot):
+    _clear_riot_box(bot, 262, 218)
+    _clear_riot_box(bot, 680, 218)
+
+
+def _login_error_visible(img):
+    """Detect Riot/VNG invalid-credentials banner above the username/password inputs."""
+    if img is None or img.size == 0:
+        return False
+    h, w = img.shape[:2]
+    roi = img[int(h * 0.28):int(h * 0.43), int(w * 0.05):int(w * 0.85)]
+    b = roi[:, :, 0].astype(np.int16)
+    g = roi[:, :, 1].astype(np.int16)
+    r = roi[:, :, 2].astype(np.int16)
+    purple = (r > 130) & (b > 130) & ((r - g) > 25) & ((b - g) > 25)
+    return float(purple.mean()) > 0.004
+
+
 def _fill_riot_form(bot, username, password):
     # Measured on 960x540 Riot/VNG sign-in form:
     # Username box: x=56..469, y=183..254 -> (262, 218)
@@ -90,7 +118,7 @@ class Handoff:
         else:
             bot.log("Đăng nhập đúng tài khoản trên MuMu. Nếu đã ở trong game, xác nhận trên ô máy này.")
         opened = saw_form = filled = False
-        ready_frames = 0
+        ready_frames = error_frames = 0
         while not tool.should_stop(bot):
             if tool.is_paused(bot):
                 bot.sleep_and_check(.2)
@@ -119,6 +147,14 @@ class Handoff:
                         bot.log("Đã điền tài khoản và mật khẩu. Đang chờ đăng nhập Riot...")
                     else:
                         bot.log("Đang chờ bạn hoàn tất đăng nhập Riot.")
+                if credentials and filled and screen == "form" and _login_error_visible(bot.screen_img):
+                    error_frames += 1
+                    if error_frames >= 2 and not tool.is_paused(bot):
+                        _clear_riot_form(bot)
+                        bot.log(f"Lỗi đăng nhập tài khoản {credentials[0]} (sai thông tin). Đã xóa ô nhập để đổi tài khoản.")
+                        return "invalid"
+                else:
+                    error_frames = 0
                 ready = not manual and saw_form and not screen and not loading_screen(bot.screen_img) and (
                     reconnect_target(bot.screen_img) or lobby_overlay(bot.screen_img)[0] or any(
                         bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png")))

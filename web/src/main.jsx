@@ -169,12 +169,14 @@ function App(){
     function receive(raw){
       const e=JSON.parse(raw)
       if(e.kind==='devices'){
-        setScanning(false);setFocus(null);setOffset(0)
+        setScanning(false)
+        if(!e.append){setFocus(null);setOffset(0)}
         setDevices(e.devices)
         setMachines(old=>Object.fromEntries(e.devices.map(d=>[d,old[d]??idleMachine(20)])))
         const error=e.error||(!e.devices.length?'Chưa thấy thiết bị. Hãy kiểm tra ADB rồi quét lại.':'')
         setScanError(error);setDirtyScan(false)
-        setNotice(error||'Đã kết nối '+e.devices.length+' máy')
+        const msg=error||(e.append?(e.added?.length?'Đã thêm '+e.added.length+' máy (tổng '+e.devices.length+' máy)':'Không tìm thấy máy mới (đang có '+e.devices.length+' máy)'):'Đã kết nối '+e.devices.length+' máy')
+        setNotice(msg)
         if(error)pending.current?.reject(new Error(error))
         else pending.current?.resolve()
         pending.current=null
@@ -229,12 +231,12 @@ function App(){
     if(['adb','ports'].includes(key))setDirtyScan(true)
   }
   function navigate(next){setPage(next)}
-  function scan(stay=false){
-    if(locked||pending.current||!ready)return
-    setScanning(true);setNotice('Đang quét ADB…');setScanError('');if(stay!==true)setPage('monitor')
+  function scan(stay=false,more=false){
+    if((more?scanning:locked)||pending.current||!ready)return
+    setScanning(true);setNotice(more?'Đang quét thêm máy…':'Đang quét ADB…');setScanError('');if(stay!==true)setPage('monitor')
     return new Promise((resolve,reject)=>{
       pending.current={resolve,reject}
-      rpc('scan',{adb:cfg.adb,ports:cfg.ports}).catch(e=>{
+      rpc(more?'scan_more':'scan',{adb:cfg.adb,ports:cfg.ports}).catch(e=>{
         pending.current=null;setScanning(false);setScanError(e.message);setNotice(e.message);reject(e)
       })
     })
@@ -326,6 +328,7 @@ function App(){
         <h1>{devices.length} máy <small>{!busy?'đã kết nối':stopping?'· '+active.length+' đang dừng':
           [active.length>pausedCount&&(active.length-pausedCount)+' đang chạy',pausedCount>0&&pausedCount+' tạm dừng'].filter(Boolean).map(s=>'· '+s).join(' ')}</small></h1>
         <div className="actions">
+          <GlassButton disabled={scanning||!ready} icon={<ScanLine/>} iconPosition="start" onClick={()=>scan(true,true)?.catch(()=>{})}>{scanning?'Đang quét':'Quét thêm máy'}</GlassButton>
           <GlassButton disabled={locked} icon={<RotateCw/>} iconPosition="start" onClick={()=>scan()?.catch(()=>{})}>{scanning?'Đang quét':'Quét lại'}</GlassButton>
           <GlassButtonGroup aria-label="Điều khiển bot" material="clear">
             <IconAction title={paused?'Tiếp tục':'Tạm dừng'} disabled={!busy||stopping} onClick={()=>control('pause')}>{paused?<Play/>:<Pause/>}</IconAction>
@@ -357,7 +360,7 @@ function App(){
     </main>}
     {page==='accounts'&&<AccountHistory rows={history} machines={machines} devices={devices}
       paused={paused} stopping={stopping} scanning={scanning} excelBusy={excelBusy}
-      rpc={rpc} notify={setNotice} onStart={start} onScan={()=>scan(true)?.catch(()=>{})}
+      rpc={rpc} notify={setNotice} onStart={start} onScan={()=>scan(true)?.catch(()=>{})} onScanMore={()=>scan(true,true)?.catch(()=>{})}
       onExcel={async(op,data)=>{
         setExcelBusy(true)
         try{if(!await rpc(op,data))setExcelBusy(false)}
