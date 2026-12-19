@@ -161,7 +161,7 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .historyList{overflow:auto;min-height:0;scrollbar-gutter:stable}
 .history table{width:100%;table-layout:fixed;border-spacing:0;border-collapse:separate;font-size:13px;text-align:left}
 .history .indexCol{width:54px}.history .passCol{width:16%}.history .gameCol{width:12%}.history .stateCol{width:15%}
-.history .timeCol{width:104px}.history .actionCol{width:232px}
+.history .timeCol{width:104px}.history .actionCol{width:292px}
 .history th,.history td{padding:10px;overflow-wrap:anywhere}
 .history th{position:sticky;top:0;z-index:1;background:var(--table);color:var(--muted);font-size:12px;font-weight:600;text-align:left;white-space:nowrap}
 .history tr>:first-child{text-align:center;padding-inline:2px}
@@ -185,6 +185,8 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
 .runGames progress::-webkit-progress-bar{background:var(--line)}
 .runGames progress::-webkit-progress-value{background:var(--user);border-radius:5px}
 .runState{gap:5px;color:var(--state);font-weight:570;line-height:1.32}
+.runState.alert{color:var(--danger)}
+.accountActions button.historyStop{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 38%,transparent)}
 .runState svg{flex:none}
 .historyRow small{display:block}
 .historyTotal{justify-content:space-between;gap:10px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding:9px 4px;min-height:49px}
@@ -225,8 +227,8 @@ textarea{width:100%;resize:none;background:var(--line);min-height:105px}
  .historyTitle{gap:6px}.historyTitle button{font-size:12px;padding:0 8px}
  .historyTotal{min-height:39px;padding:5px 2px;font-size:12px}
 }
-@media(max-width:1060px){
- .history .actionCol{width:112px}.history .timeCol{width:96px}
+@media(max-width:1100px){
+ .history .actionCol{width:142px}.history .timeCol{width:96px}
  .accountActions span{display:none}
  .accountActions button{padding:0 6px}
  .history .stateCol{width:16%}.history .passCol{width:18%}

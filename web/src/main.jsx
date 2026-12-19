@@ -177,7 +177,8 @@ function App(){
         setMachines(old=>Object.fromEntries(e.devices.map(d=>[d,old[d]??idleMachine(20)])))
         const error=e.error||(!e.devices.length?'Chưa thấy thiết bị. Hãy kiểm tra ADB rồi quét lại.':'')
         setScanError(error);setDirtyScan(false)
-        const msg=error||(e.append?(e.added?.length?'Đã thêm '+e.added.length+' máy (tổng '+e.devices.length+' máy)':'Không tìm thấy máy mới (đang có '+e.devices.length+' máy)'):'Đã kết nối '+e.devices.length+' máy')
+        const restartedMsg=e.restarted?.length?' · Đã giải phóng '+e.restarted.length+' máy vừa khởi động lại':''
+        const msg=error||(e.append?(e.added?.length?'Đã thêm '+e.added.length+' máy (tổng '+e.devices.length+' máy)':'Không tìm thấy máy mới (đang có '+e.devices.length+' máy)'):'Đã kết nối '+e.devices.length+' máy')+restartedMsg
         setNotice(msg)
         if(error)pending.current?.reject(new Error(error))
         else pending.current?.resolve()
@@ -286,6 +287,13 @@ function App(){
       setPage('monitor')
     }catch(e){setNotice(e.message)}finally{starting.current=false}
   }
+  function focusDevice(device){
+    const idx=devices.indexOf(device)
+    if(idx<0)return
+    setOffset(idx)
+    setFocus(device)
+    setPage('monitor')
+  }
   async function manage(op,device){
     if(starting.current)return
     starting.current=true
@@ -374,6 +382,7 @@ function App(){
     {page==='accounts'&&<AccountHistory rows={history} machines={machines} devices={devices}
       paused={paused} stopping={stopping} scanning={scanning} excelBusy={excelBusy}
       rpc={rpc} notify={setNotice} onStart={start} onStartBatch={startBatch} onScan={()=>scan(true)?.catch(()=>{})} onScanMore={()=>scan(true,true)?.catch(()=>{})}
+      onFocusDevice={focusDevice} onStopDevice={d=>manage('stop',d)}
       onExcel={async(op,data)=>{
         setExcelBusy(true)
         try{if(!await rpc(op,data))setExcelBusy(false)}

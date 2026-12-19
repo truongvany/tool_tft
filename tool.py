@@ -815,6 +815,21 @@ class AutoBot:
         back_attempts = {}
         login_stage = None
         on_phase = self.config.get("on_phase")
+        capture_fails = 0
+        black_since = None
+        last_phase = None
+        phase_map = {
+            "game": "Trong trận",
+            "choi": "Ở sảnh",
+            "dauthuong": "Ở sảnh",
+            "batdau": "Ở sảnh",
+            "accept": "Tìm trận",
+            "surrender": "Đang đầu hàng",
+            "confirm": "Đang đầu hàng",
+            "result": "Xong trận",
+            "loading": "Đang tải",
+            "reconnect": "Mất kết nối game",
+        }
         while not should_stop(self):
             if is_paused(self):
                 self.sleep_and_check(.2)
@@ -847,6 +862,26 @@ class AutoBot:
                 self.surrender_sent = False
                 self.exit_retry_at = 0.
             changed = stage != previous
+            img = getattr(self, "screen_img", None)
+            if img is None:
+                if hasattr(self, "screen_img"):
+                    capture_fails += 1
+                    if capture_fails >= 5 and on_phase and last_phase != "Mất kết nối":
+                        last_phase = "Mất kết nối"
+                        on_phase(last_phase)
+            else:
+                capture_fails = 0
+                if isinstance(img, np.ndarray) and img.size and float(img.mean()) < 4.0:
+                    if black_since is None:
+                        black_since = time.monotonic()
+                    elif time.monotonic() - black_since >= 20 and on_phase and last_phase != "Màn hình đen":
+                        last_phase = "Màn hình đen"
+                        on_phase(last_phase)
+                else:
+                    black_since = None
+                    if on_phase and stage in phase_map and last_phase != phase_map[stage]:
+                        last_phase = phase_map[stage]
+                        on_phase(last_phase)
             if changed:
                 self.log(names[stage])
                 previous = stage
@@ -1065,6 +1100,20 @@ def _read_adb_devices():
     return devices
 
 
+def read_boot_id(device, timeout=2):
+    try:
+        result = run_adb(
+            ["-s", device, "shell", "cat", "/proc/sys/kernel/random/boot_id"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+LAST_BOOT_IDS = {}
+
+
 def get_active_devices(auto_connect_mumu=True, custom_ports=None, max_tabs=30):
     if custom_ports:
         connect_mumu_devices(max_tabs=max_tabs, custom_ports=custom_ports)
@@ -1083,22 +1132,19 @@ def get_active_devices(auto_connect_mumu=True, custom_ports=None, max_tabs=30):
     # Một máy MuMu có thể xuất hiện qua nhiều cổng ADB. Chỉ tạo một bộ đếm cho mỗi máy.
     active = []
     seen = set()
+    boot_ids = {}
     for device in devices:
-        try:
-            result = run_adb(
-                ["-s", device, "shell", "cat", "/proc/sys/kernel/random/boot_id"],
-                capture_output=True, text=True, timeout=2,
-            )
-            boot_id = result.stdout.strip() if result.returncode == 0 else ""
-        except (OSError, subprocess.TimeoutExpired):
-            boot_id = ""
+        boot_id = read_boot_id(device, timeout=2)
         if boot_id:
             if boot_id in seen:
                 continue
             seen.add(boot_id)
+            boot_ids[device] = boot_id
         elif device in duplicates:
             continue
         active.append(device)
+    LAST_BOOT_IDS.clear()
+    LAST_BOOT_IDS.update(boot_ids)
     return active
 
 def worker(device, index, account_queue=None):

@@ -50,6 +50,7 @@ class Bridge(QObject):
         self.dirty = False
         self.account_file = None  # Only explicit legacy imports use a file.
         self.active_runs = {}
+        self.boot_ids = {}
         self.excel_lock = threading.Lock()
         self.excel_busy = False
         self.limit_requests = {}
@@ -64,6 +65,29 @@ class Bridge(QObject):
             self.excel_busy = False
         elif event["kind"] == "devices":
             self.scanning = False
+            boot_ids = event.pop("bootIds", {}) or {}
+            restarted = []
+            for d in list(self.running):
+                old_bid = self.boot_ids.get(d)
+                new_bid = boot_ids.get(d)
+                if old_bid and new_bid and old_bid != new_bid:
+                    restarted.append(d)
+                    if d in self.cancel:
+                        self.cancel[d].set()
+                    self.gates.pop(d, None)
+                    self.running.discard(d)
+                    self.boot_ids.pop(d, None)
+                    self.active_runs.pop(d, None)
+                    self.limit_requests.pop(d, None)
+                    self.cancel.pop(d, None)
+                    self.pauses.pop(d, None)
+                    self.logging_out.discard(d)
+                    self.logout_pending.discard(d)
+                    self.update.emit(json.dumps(dict(kind="log", device=d, time=time.strftime("%H:%M:%S"),
+                                                     text="Phát hiện máy ảo đã khởi động lại. Đã giải phóng máy để chạy lại."), ensure_ascii=False))
+                    self.update.emit(json.dumps(dict(kind="end", device=d, status="Đã dừng"), ensure_ascii=False))
+            if restarted and not self.running:
+                tool.PAUSE_BOT = False
             scanned = list(dict.fromkeys(event["devices"]))
             if event.get("append"):
                 existing = set(self.devices)
@@ -73,6 +97,8 @@ class Bridge(QObject):
             else:
                 self.devices = scanned
             event["devices"] = self.devices
+            if restarted:
+                event["restarted"] = restarted
             event["personalLimits"] = {d:self.device_limits[d] for d in self.devices if d in self.device_limits}
         elif event["kind"] == "limit" and event["limit"] > 0:
             self.device_limits[device] = event["limit"]
@@ -84,8 +110,12 @@ class Bridge(QObject):
             if wake is not None:
                 self.gates[event["device"]] = (event["gate"], wake)
         elif event["kind"] == "end":
+            cancel_ref = event.pop("cancel_ref", None)
+            if cancel_ref is not None and self.cancel.get(device) is not cancel_ref:
+                return
             self.gates.pop(device, None)
             self.running.discard(device)
+            self.boot_ids.pop(device, None)
             self.active_runs.pop(device, None)
             self.limit_requests.pop(device, None)
             self.cancel.pop(device, None)
@@ -104,7 +134,7 @@ class Bridge(QObject):
         try:
             tool.set_adb_path(adb)
             devices = tool.get_active_devices(custom_ports=ports or None)
-            event = dict(kind="devices", devices=devices, append=append)
+            event = dict(kind="devices", devices=devices, append=append, bootIds=dict(tool.LAST_BOOT_IDS))
         except Exception as exc:
             event = dict(kind="devices", devices=[], append=append, error=str(exc))
         self.received.emit(event)
@@ -125,6 +155,9 @@ class Bridge(QObject):
 
     def worker(self, device, index, config):
         cancelled = config["stop_event"]
+        bid = tool.read_boot_id(device, timeout=2)
+        if bid and not cancelled.is_set():
+            self.boot_ids[device] = bid
         individual = config.get("individual", False)
         roster = self.roster
         local_cfg = dict(config)
@@ -257,7 +290,7 @@ class Bridge(QObject):
                 status = "Lỗi lưu tiến độ"
                 self.received.emit(dict(kind="log", device=device, time=time.strftime("%H:%M:%S"),
                                         text=f"Lỗi lưu tiến độ: {exc}"))
-        self.received.emit(dict(kind="end", device=device, status=status))
+        self.received.emit(dict(kind="end", device=device, status=status, cancel_ref=cancelled))
 
     def logout_worker(self, device, index, cancel):
         def log(text):
@@ -273,7 +306,7 @@ class Bridge(QObject):
         except Exception as exc:
             log(f"Lỗi đăng xuất: {exc}")
             status = "Lỗi"
-        self.received.emit(dict(kind="end", device=device, status=status))
+        self.received.emit(dict(kind="end", device=device, status=status, cancel_ref=cancelled))
 
     def launch_logout(self, device):
         if not self.running:

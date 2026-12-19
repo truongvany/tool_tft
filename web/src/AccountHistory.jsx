@@ -45,7 +45,7 @@ function Prompt({title,close,children,action}){
 }
 
 const pageSize=100
-export default React.memo(function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onStartBatch,onScan,onScanMore,onExcel,onPause}){
+export default React.memo(function AccountHistory({rows,machines,devices,paused,stopping,scanning,excelBusy,rpc,notify,onStart,onStartBatch,onScan,onScanMore,onFocusDevice,onStopDevice,onExcel,onPause}){
   const [filter,setFilter]=useState(0)
   const [query,setQuery]=useState('')
   const [page,setPage]=useState(0)
@@ -64,7 +64,7 @@ export default React.memo(function AccountHistory({rows,machines,devices,paused,
     const m=machines[row.device]
     if(!row.active||row.status!=='Đang chạy'||!m?.active||m.name!==row.name)return row
     const canPause=!['Đang dừng','Dừng để đăng xuất','Đang đăng xuất'].includes(m.status)
-    return {...row,canPause,status:paused||m.paused?'Tạm dừng':row.status}
+    return {...row,canPause,liveStatus:m.status,status:paused||m.paused?'Tạm dừng':row.status}
   }),[rows,needle,machines,paused])
   const counts=useMemo(()=>groups.map((_,i)=>i?matches.filter(r=>groupOf(r.status)===i).length:matches.length),[matches])
   const visible=useMemo(()=>matches.filter(r=>!filter||groupOf(r.status)===filter),[matches,filter])
@@ -155,10 +155,10 @@ export default React.memo(function AccountHistory({rows,machines,devices,paused,
                 <><span><strong>{row.games}</strong> / {row.target}</span>
                   <progress aria-label={'Tiến độ '+row.name} value={row.games} max={row.target}/></>:
                 <span>{group===2||row.status==='Đang đăng xuất'?'Đã đủ 20/20':row.games?row.games+' trận':'—'}</span>}</div></td>
-              <td><span className={'runState state'+group}><Icon size={14}/>{group===2?'Hoàn tất':row.status}</span></td>
+              <td><span className={'runState state'+group+(row.liveStatus&&['Màn hình đen','Mất kết nối','Mất kết nối game'].includes(row.liveStatus)?' alert':'')}><Icon size={14}/>{group===2?'Hoàn tất':(group===1&&row.liveStatus?row.liveStatus:row.status)}</span></td>
               <td className="timeCol"><time dateTime={updated.toISOString()}>{clock.format(updated)}<small>{date.format(updated)}</small></time></td>
               <td><div className="accountActions">
-                {row.active&&devTag&&<button disabled title={'Đang chạy trên '+devTag}>
+                {row.active&&devTag&&<button title={'Mở log '+devTag+' ở tab Theo dõi'} aria-label={'Xem log '+devTag} onClick={()=>onFocusDevice?.(row.device)}>
                   <MonitorPlay/><span>{devTag}</span></button>}
                 {!!row.imported&&!row.active&&group!==2&&<button disabled={scanning||paused||stopping}
                   title="Chọn máy" aria-label={'Chọn máy cho '+row.name} onClick={()=>setModal({kind:'assign',row})}>
@@ -174,6 +174,9 @@ export default React.memo(function AccountHistory({rows,machines,devices,paused,
                   title={paused?'Hãy tiếp tục cả nhóm trên thẻ Theo dõi':pauseLabel}
                   aria-label={pauseLabel+' '+row.name+' '+row.device} onClick={()=>onPause(row.device)}>
                   {group===5?<Play/>:<Pause/>}<span>{pauseLabel}</span></button>}
+                {row.active&&<button className="historyStop" disabled={stopping||row.liveStatus==='Đang dừng'}
+                  title={'Kết thúc '+devTag} aria-label={'Kết thúc '+row.name+' '+row.device} onClick={()=>onStopDevice?.(row.device)}>
+                  <CircleStop/><span>Dừng</span></button>}
                 <button className="danger" disabled={row.active||excelBusy} title={row.active?'Dừng máy trước khi xóa':'Xóa dòng này'}
                   aria-label={'Xóa '+row.name} onClick={()=>setModal({kind:'delete',row,keys:[row.key],all:false})}><Trash2/></button>
               </div></td>
