@@ -778,6 +778,8 @@ class AutoBot:
         previous = None
         last_click = {}
         back_attempts = {}
+        login_stage = None
+        on_phase = self.config.get("on_phase")
         while not should_stop(self):
             if is_paused(self):
                 self.sleep_and_check(.2)
@@ -787,6 +789,23 @@ class AutoBot:
             if should_stop(self) or is_paused(self):
                 continue
             self._apply_limit_request()
+            # Riot's transition frames can resemble the mode picker. Never send
+            # Android Back or count a result until a lobby landmark is visible.
+            if stage in ("login_entry", "login_form"):
+                if stage != login_stage:
+                    login_stage = stage
+                    if on_phase:
+                        on_phase("Chờ đăng nhập Riot" if stage == "login_form"
+                                 else "Đang mở đăng nhập Riot")
+                    if stage == "login_form":
+                        self.log("Lượt trực tiếp chỉ tự đọc Tri Ân. Đăng nhập trên Riot để tiếp tục.")
+            elif login_stage:
+                if stage not in ("choi", "news_close", "reconnect") and not stage.startswith("pengu_"):
+                    self.sleep_and_check(.8)
+                    continue
+                login_stage = None
+                if on_phase:
+                    on_phase("Đang kiểm tra nhiệm vụ" if self.checking_tribute else "Đang chạy")
             if stage != "game":
                 self.exit_candidate = None
             if stage in ("result", "choi", "dauthuong", "batdau", "accept"):

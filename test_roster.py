@@ -31,11 +31,32 @@ class ListTests(unittest.TestCase):
     def test_named_run_waits_at_riot_form(self):
         bot = tool.AutoBot("P", 1, config={"label": "Nau"})
         bot._screen_size = (960,540)
-        bot.chup = Mock(return_value=True)
+        def capture():
+            bot.screen_img = self.frame(heading=(48,111),brand=(49,31))
+            return True
+        bot.chup = capture
         bot.click = Mock()
-        bot.screen_img = self.frame(heading=(48,111),brand=(49,31))
         self.assertEqual(bot._screen(), ("login_form",None))
         bot.click.assert_not_called()
+
+    def test_direct_login_transition_ignores_spurious_game_controls(self):
+        phase = Mock()
+        bot = tool.AutoBot("P", 1, config={"label":"May01-test", "auto_tribute":True,
+                                          "on_phase":phase})
+        bot._restore, bot._save = Mock(), Mock()
+        bot.click, bot.log, bot.sleep_and_check = Mock(), Mock(), Mock()
+        bot._return_to_lobby = Mock()
+        bot._tribute_progress = Mock(return_value=20)
+        bot._screen = Mock(side_effect=[
+            ("login_entry",(482,388)), ("dauthuong",(300,160)), ("unknown",None),
+            ("login_form",None), ("login_form",None), ("batdau",(740,440)),
+            ("choi",(760,450))])
+        bot.chay_tu_choi()
+        bot.click.assert_called_once_with(482,388)
+        bot._return_to_lobby.assert_not_called()
+        bot._tribute_progress.assert_called_once()
+        self.assertEqual([c.args[0] for c in phase.call_args_list],
+                         ["Đang mở đăng nhập Riot", "Chờ đăng nhập Riot", "Đang kiểm tra nhiệm vụ"])
 
     def test_resume_after_stop(self):
         names = ["A","B","C"]
@@ -178,6 +199,18 @@ class ListTests(unittest.TestCase):
         bot.click.assert_called_once_with(364,197)
         bot.screen_img = self.frame(entry=(332,355))
         self.assertTrue(flow.logout(standalone=True))
+        bot.click.assert_called_once_with(364,197)
+
+    def test_slow_logout_only_waits_after_first_tap(self):
+        bot = tool.AutoBot("P", 1)
+        bot.click, bot.log, bot.sleep_and_check = Mock(), Mock(), Mock()
+        menu = self.frame(settings_title=(90,61), general=(86,124), logout=(270,182))
+        frames = iter([menu]*12 + [self.frame(entry=(332,355))])
+        def capture():
+            bot.screen_img = next(frames)
+            return True
+        bot.chup = capture
+        self.assertTrue(Handoff(bot, Mock()).logout(standalone=True))
         bot.click.assert_called_once_with(364,197)
 
     def test_cancel_one_during_capture_blocks_tap(self):

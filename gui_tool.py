@@ -121,6 +121,9 @@ class Bridge(QObject):
         individual = config.get("individual", False)
         roster = self.roster
         local_cfg = dict(config)
+        def on_phase(status):
+            self.received.emit(dict(kind="phase", device=device, status=status, gate=None))
+        local_cfg["on_phase"] = on_phase
         default_limit = local_cfg.get("default_limit", local_cfg.get("gioi_han_tran", 20))
         task = local_cfg.get("progress_key")
         completed_excel = False

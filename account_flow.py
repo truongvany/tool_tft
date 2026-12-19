@@ -155,7 +155,18 @@ class Handoff:
                              "logout": "Đăng xuất"}[action])
             bot.sleep_and_check(1.2)
         if standalone:
-            bot.log("Chưa thấy màn hình đăng nhập. Hãy về sảnh và thử Đăng xuất lại.")
+            if "logout" in actions:
+                bot.log("Đã bấm Đăng xuất. Đang chờ Riot tải màn hình đăng nhập.")
+                for _ in range(20):
+                    if tool.should_stop(bot):
+                        return False
+                    bot.sleep_and_check(1)
+                    if not tool.should_stop(bot) and not tool.is_paused(bot) and bot.chup():
+                        if account_screen(bot.screen_img)[0]:
+                            return True
+                bot.log("Chưa xác nhận được đăng xuất. Kiểm tra màn hình trên giả lập.")
+            else:
+                bot.log("Chưa thấy màn hình đăng nhập. Hãy về sảnh và thử Đăng xuất lại.")
             return False
         wake = threading.Event()
         self.phase("Chờ đăng xuất", wake)
