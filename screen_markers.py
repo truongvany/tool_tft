@@ -33,7 +33,7 @@ def lobby_overlay(frame, previous=None, *, journey_done=False):
                         round((y+dy+tile.shape[0]//2)*h/540))
 
     close = find("news_close", (810,20,945,125), .84)
-    if close and (find("news_details", (65,425,365,535), .76) or find("news_close", (810,20,945,125), .88)):
+    if close and find("news_details", (65,425,365,535), .76):
         return "news_close", close
     if find("confirm_title", (305,155,660,250), .74):
         tick = find("confirm_tick", (493,274,630,380))
@@ -71,13 +71,47 @@ def lobby_overlay(frame, previous=None, *, journey_done=False):
         gear = find("gear", (753,0,877,86))
         if gear:
             return "pengu_settings", gear
-        return "pengu_wait", None
+        # No tutorial landmark remains. Let the caller check reconnect and
+        # the lobby before falling back to pengu_wait.
+        return None, None
     if (previous in ("pengu_loading", "pengu_clear") or find("opponent", (823,68,960,201), .76)) and (
             find("fight", (826,303,960,460), .75) or find("tip", (505,425,836,540), .74)):
         gear = find("gear", (753,0,877,86))
         if previous not in ("pengu_clear", "pengu_settings") or not gear:
             return "pengu_clear", (round(.47*w), round(.57*h))
         return "pengu_settings", gear
+    return None, None
+
+
+def lobby_dialog(frame):
+    """Look for a centred panel above a known lobby, never a lone X."""
+    h, w = frame.shape[:2]
+    if abs(w/h - 16/9) > .045:
+        return None, None
+    gray = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540),
+                      interpolation=cv2.INTER_AREA)
+    edges = cv2.Canny(gray, 45, 120)
+    edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        x, y, width, height = cv2.boundingRect(contour)
+        if not (320 <= width <= 890 and 150 <= height <= 490
+                and abs(x + width/2 - 480) < 55 and abs(y + height/2 - 270) < 55
+                and cv2.contourArea(contour) >= .92 * width * height):
+            continue
+        # Only the familiar close glyph in the upper right is actionable.
+        # A panel without it blocks taps on the dimmed lobby underneath.
+        right = x + width
+        left, top = right - 80, max(0, y - 12)
+        corner = gray[top:y+80, left:right+12]
+        for scale in (1., .9, 1.1):
+            tile = cv2.resize(PENGU["news_close"], None, fx=scale, fy=scale)
+            scores = cv2.matchTemplate(corner, tile, cv2.TM_CCOEFF_NORMED)
+            _, peak, _, (dx, dy) = cv2.minMaxLoc(scores)
+            if peak >= .91:
+                cx, cy = left + dx + tile.shape[1]//2, top + dy + tile.shape[0]//2
+                return "modal_close", (round(cx*w/960), round(cy*h/540))
+        return "modal_wait", None
     return None, None
 
 

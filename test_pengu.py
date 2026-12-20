@@ -28,6 +28,7 @@ class PenguTests(unittest.TestCase):
         bot._screen_size = (960, 540)
         bot.click, bot.log, bot.sleep_and_check = Mock(), Mock(), Mock()
         bot._restore, bot._save = Mock(), Mock()
+        bot._complete_match = Mock(wraps=bot._complete_match)
         bot._tribute_progress = Mock(return_value=20)
         self.back = dict(journey=(73,21), skip_icon=(897,55))
 
@@ -53,7 +54,8 @@ class PenguTests(unittest.TestCase):
         self.assertEqual([c.args for c in self.bot.click.call_args_list],
                          [(156,132), (916,74), (522,392), (559,327)])
         self.bot._tribute_progress.assert_called_once()
-        self.assertEqual(self.bot.sotran, 0)
+        self.bot._complete_match.assert_not_called()
+        self.assertEqual(self.bot.sotran, 20)  # The mocked mission reports 20/20.
 
     def test_shop_covers_gear_until_blank_tap_works(self):
         shop = frame(shop_hint=(394,221), shop_guide=(316,223), shop_odds=(683,213))
@@ -128,7 +130,8 @@ class PenguTests(unittest.TestCase):
         self.assertEqual(clicks[:3], [(451,308), (812,31), (310,494)])
         self.assertEqual(clicks[4:], [(480,487), (916,74), (522,392), (559,327), (880,69)])
         self.bot._tribute_progress.assert_called_once()
-        self.assertEqual(self.bot.sotran, 0)
+        self.bot._complete_match.assert_not_called()
+        self.assertEqual(self.bot.sotran, 20)
         self.assertIsNone(self.bot.started)
 
     def test_dialog_blocks_background_and_unrelated_x(self):

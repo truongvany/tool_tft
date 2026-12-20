@@ -13,8 +13,10 @@ import numpy as np
 import pytesseract
 import tribute
 import match_exit
+from flow_supervisor import FlowSupervisor
+from screen_agent import ScreenAgent
 from pytesseract import Output
-from screen_markers import account_screen, loading_screen, reconnect_target, lobby_overlay
+from screen_markers import account_screen, loading_screen, reconnect_target, lobby_overlay, lobby_dialog, menu_target
 
 # Đường dẫn Tesseract
 pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
@@ -50,6 +52,8 @@ def find_adb_path():
 
 def run_adb(args, **kwargs):
     """Run ADB without opening a Windows console for each command."""
+    if args[2:4] == ["shell", "input"]:
+        kwargs.setdefault("timeout", 8)
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     return subprocess.run([ADB, *args], **kwargs)
@@ -85,6 +89,11 @@ class AutoBot:
     def __init__(self, port, tab_index, log_callback=None, config=None):
         self.stop_event = (config or {}).get('stop_event')
         self.pause_event = (config or {}).get('pause_event')
+        self.agent = None
+        self._agent_stage = None
+        self._frame_revision = -1
+        self._auth_transition = False
+        self._scan_id = 0
         self.port = port
         self.pengu_step = None
         self.journey_done = False
@@ -118,16 +127,26 @@ class AutoBot:
             self.log_callback(full_text)
 
     def chup(self):
-        result = run_adb(["-s", self.port, "exec-out", "screencap", "-p"], capture_output=True)
-        if result.stdout:
+        # Never reuse a previous frame after a capture failure.
+        if self.agent:
+            self._frame_revision = self.agent.revision
+            self._scan_id += 1
+        self.screen_img = None
+        self._screen_gray_cache = None
+        try:
+            result = run_adb(["-s", self.port, "exec-out", "screencap", "-p"],
+                             capture_output=True, timeout=8)
+            if result.returncode or not result.stdout:
+                return False
             image_array = np.frombuffer(result.stdout, dtype=np.uint8)
             self.screen_img = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
-            if self.screen_img is not None:
-                h, w = self.screen_img.shape[:2]
-                self._screen_size = (w, h)
-                self._screen_gray_cache = None
-                return True
-        return False
+        except (subprocess.TimeoutExpired, OSError, cv2.error):
+            return False
+        if self.screen_img is None:
+            return False
+        h, w = self.screen_img.shape[:2]
+        self._screen_size = (w, h)
+        return True
 
     def _get_scale(self):
         """Tính tỷ lệ màn hình thực tế so với độ phân giải gốc 1280x720."""
@@ -388,21 +407,40 @@ class AutoBot:
                 return
             time.sleep(min(.2, remaining))
 
-    def click(self, x, y, duration=150):
+    def _send_input(self, *args):
+        agent = self.agent
+        if agent is None:
+            return self._dispatch_input(*args)
+        with agent.lock:
+            if (agent.inactive() or self._frame_revision != agent.revision or
+                    (agent.sent and agent.sent[2] and agent.sent[0] == self._agent_stage)):
+                return False
+            sent = self._dispatch_input(*args)
+            agent.record(self._agent_stage, sent)
+            return sent
+
+    def _dispatch_input(self, *args):
         if should_stop(self) or is_paused(self):
             return False
+        try:
+            return run_adb(["-s", self.port, "shell", "input", *args]).returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            self.log("ADB chưa xác nhận thao tác. Chờ khung hình mới.")
+            return False
+
+    def click(self, x, y, duration=150):
         # Click dạng vuốt tại chỗ giúp an toàn và ít bị miss thao tác hơn
-        result = run_adb(["-s", self.port, "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(duration)])
+        sent = self._send_input("swipe", str(x), str(y), str(x), str(y), str(duration))
         # Finish the in-flight tap before pausing so the caller can save its step.
         time.sleep(.2)
-        return result.returncode == 0
+        return sent
 
     def vuot(self, start_x, start_y, end_x, end_y, duration=500):
         if should_stop(self) or is_paused(self):
             return
         # Vuốt/kéo từ tọa độ (start_x, start_y) sang (end_x, end_y) trong thời gian duration (ms)
         self.log(f"Thực hiện vuốt: ({start_x}, {start_y}) -> ({end_x}, {end_y}) trong {duration}ms")
-        run_adb(["-s", self.port, "shell", "input", "swipe", str(start_x), str(start_y), str(end_x), str(end_y), str(duration)])
+        self._send_input("swipe", str(start_x), str(start_y), str(end_x), str(end_y), str(duration))
         self.sleep_and_check(0.3)
 
     def _state_path(self):
@@ -463,15 +501,20 @@ class AutoBot:
         self.screen_img = None
         if not self.chup():
             return "unknown", None
+        return self._classify_frame()
+
+    def _classify_frame(self):
         w, h = self._screen_size
         if w <= h:
             return "unknown", None
-        if self.config.get("label"):
+        if self.config.get("label") or self.agent:
             screen, pos = account_screen(self.screen_img)
             if screen == "form":
                 return "login_form", None
             if screen == "entry":
                 return "login_entry", pos
+        if self.agent and menu_target(self.screen_img)[0] in ("logout", "menu_unknown"):
+            return "unknown", None
         if self.pengu_step == "pengu_jump":
             tick = match_exit.dialog_button(self.screen_img, "xacnhan")
             if tick:
@@ -484,6 +527,11 @@ class AutoBot:
         reconnect = reconnect_target(self.screen_img)
         if reconnect:
             return "reconnect", reconnect
+
+        def lobby_button(stage, button):
+            popup, close = lobby_dialog(self.screen_img)
+            return (popup, close) if popup else (stage, button)
+
         if self.pengu_step:
             # Ignore board, result and mission controls until the real lobby returns.
             play = self.tim_vi_tri_anh("choi.png", .78, re_capture=False)
@@ -494,7 +542,7 @@ class AutoBot:
                 if self.pengu_step == "pengu_skip_ok":
                     self.journey_done = True
                 self.pengu_step = None
-                return "choi", button
+                return lobby_button("choi", button)
             return "pengu_wait", None
 
         # The event shortcut is the landmark for the lobby. It can load before
@@ -504,7 +552,7 @@ class AutoBot:
         if shortcut:
             button = tribute.play_position(self.screen_img)
             if button:
-                return "choi", button
+                return lobby_button("choi", button)
 
         def locate(name, threshold):
             match = self.tim_vi_tri_anh(name + ".png", threshold, re_capture=False)
@@ -549,17 +597,17 @@ class AutoBot:
             pos = play[0] if play else self.tim_anh_xam_da_ty_le("choi.png", .65)[0]
             if not pos or pos[0] <= .6*w or pos[1] <= .74*h:
                 pos = tribute.play_position(self.screen_img)
-            return "choi", pos
+            return lobby_button("choi", pos)
         if play and (not start or play[1] > start[1]):
-            return "choi", play[0]
+            return lobby_button("choi", play[0])
         if start:
-            return "batdau", start[0]
+            return lobby_button("batdau", start[0])
         pos = locate("dauthuong", .65)
         if pos:
             return "dauthuong", pos
         return "unknown", None
 
-    def _open_match_settings(self, xp):
+    def _open_match_settings(self, xp, supervisor):
         now = time.monotonic()
         if now < self.exit_retry_at:
             return min(.4, self.exit_retry_at - now)
@@ -590,7 +638,9 @@ class AutoBot:
         self.exit_candidate = None
         if should_stop(self) or is_paused(self):
             return .2
-        if self.click(*pos) is False:
+        sent = self.click(*pos) is not False
+        supervisor.record_tap(.65 if close_shop else 1.8, sent)
+        if not sent:
             self.log("Chưa gửi được thao tác. Sẽ kiểm tra lại màn hình.")
             return .5
         self.surrender_sent = False
@@ -599,9 +649,11 @@ class AutoBot:
         self.log(f"{kind} tại {pos}.")
         return .3
 
-    def _play_step(self, xp):
+    def _play_step(self, xp, supervisor):
+        if not supervisor.ready():
+            return .4
         if self.action >= 29:
-            return self._open_match_settings(xp)
+            return self._open_match_settings(xp, supervisor)
         if self.started is None:
             self.started = time.time()
             self.result_seen = False
@@ -633,7 +685,10 @@ class AutoBot:
         if should_stop(self) or is_paused(self):
             return .2
         if self.click(*pos) is False:
+            supervisor.record_tap(1., False)
             return .5
+        if isinstance(getattr(self, "screen_img", None), np.ndarray):
+            supervisor.remember_board(self.screen_img)
         self.action += 1
         self._save()
         self.log(note)
@@ -643,9 +698,9 @@ class AutoBot:
         # Recheck after the transition animation before leaving a room.
         self.sleep_and_check(.75)
         if should_stop(self) or self._screen()[0] != stage:
-            return False
+            return None
         if should_stop(self) or is_paused(self):
-            return False
+            return None
         back = tribute.back_position(self.screen_img, require_title=False)
         if back:
             self.log("Bấm TRỞ VỀ để kiểm tra Nhiệm Vụ Tri Ân.")
@@ -655,8 +710,10 @@ class AutoBot:
         else:
             self.log("Gửi nút Quay lại của Android để về sảnh kiểm tra nhiệm vụ.")
             if should_stop(self) or is_paused(self):
+                return None
+            if not self._send_input("keyevent", "KEYCODE_BACK"):
+                self.sleep_and_check(1)
                 return False
-            run_adb(["-s", self.port, "shell", "input", "keyevent", "KEYCODE_BACK"])
         self.sleep_and_check(2)
         return True
 
@@ -714,7 +771,8 @@ class AutoBot:
                 self.log("Đã đọc nhiệm vụ. Dùng phím Quay lại của Android để về sảnh.")
                 if should_stop(self) or is_paused(self):
                     return None
-                run_adb(["-s", self.port, "shell", "input", "keyevent", "KEYCODE_BACK"])
+                if not self._send_input("keyevent", "KEYCODE_BACK"):
+                    return None
                 break
             if progress is None:
                 self.log("Chưa đọc được hai kết quả trùng nhau ở dòng 20 trận.")
@@ -773,6 +831,21 @@ class AutoBot:
         return False
 
     def chay_tu_choi(self, username="Guest"):
+        if not self.config.get("screen_agent"):
+            return self._play_session()
+        if self.stop_event is None:
+            self.stop_event = threading.Event()
+        observer = AutoBot(self.port, self.tab_index, log_callback=self.log_callback,
+                           config={"stop_event": self.stop_event, "pause_event": self.pause_event})
+        self.agent = ScreenAgent(self, observer, lambda: should_stop(self), lambda: is_paused(self))
+        try:
+            return self._play_session()
+        finally:
+            if self.agent.thread.ident is not None:
+                self.agent.close()
+            self.agent = None
+
+    def _play_session(self):
         self._restore()
         if self.sotran >= self.gioi_han_tran:
             return
@@ -780,6 +853,9 @@ class AutoBot:
         on_tribute = self.config.get("on_tribute")
         manual = self.config.get("manual_limit")
         self.checking_tribute = not manual and bool(on_tribute or self.config.get("auto_tribute"))
+        if self.agent:
+            self.agent.start()
+            self.log("AI • Đã bật giám sát màn hình độc lập cho máy này.")
         if manual:
             self.log(f"Chạy thử {manual} trận. Bỏ qua Tri Ân cho lượt này.")
         elif self.checking_tribute:
@@ -787,6 +863,8 @@ class AutoBot:
         else:
             self.log(f"Đang nhận diện màn hình. Đã hoàn thành {self.sotran}/{self.gioi_han_tran} trận.")
         names = {"unknown": "Chưa rõ màn hình hoặc đang tải. Chờ và quét lại.",
+                 "modal_close": "Có hộp thoại ở sảnh. Kiểm tra lại nút × trước khi đóng.",
+                 "modal_wait": "Hộp thoại chưa rõ chức năng. Chờ bạn xử lý trên giả lập.",
                  "news_close": "Đóng bảng tin bằng nút × rồi tìm lại CHƠI.",
                  "pengu_loading": "Đang tải hướng dẫn Pengu. Không tính trận này.",
                  "pengu_clear": "Pengu • Chạm chỗ trống để đóng thẻ.",
@@ -810,13 +888,12 @@ class AutoBot:
                  "surrender": "ĐẦU HÀNG", "confirm": "Xác nhận đầu hàng",
                  "result": "Kết quả • CHƠI LẠI"}
         previous = None
-        last_click = {}
+        supervisor = FlowSupervisor(self.log)
+        login_click_at = -math.inf
         shop_taps = 0
         back_attempts = {}
         login_stage = None
         on_phase = self.config.get("on_phase")
-        capture_fails = 0
-        black_since = None
         last_phase = None
         phase_map = {
             "game": "Trong trận",
@@ -829,31 +906,50 @@ class AutoBot:
             "result": "Xong trận",
             "loading": "Đang tải",
             "reconnect": "Mất kết nối game",
+            "modal_wait": "Cần kiểm tra hộp thoại",
+            "modal_close": "Đang đóng hộp thoại",
+            "news_close": "Đang đóng bảng tin",
+            "locked": "Chờ đầu hàng",
+            "unknown": "Đang nhận diện",
         }
         while not should_stop(self):
             if is_paused(self):
+                supervisor.reset()
                 self.sleep_and_check(.2)
                 continue
             self._apply_limit_request()
+            scan_start = time.monotonic()
             stage, pos = self._screen()
+            self._agent_stage = stage
+            scan_seconds = time.monotonic() - scan_start
             if should_stop(self) or is_paused(self):
+                supervisor.reset()
                 continue
             self._apply_limit_request()
             # Riot's transition frames can resemble the mode picker. Never send
             # Android Back or count a result until a lobby landmark is visible.
             if stage in ("login_entry", "login_form"):
+                self._auth_transition = True
+                supervisor.reset()
                 if stage != login_stage:
                     login_stage = stage
+                    last_phase = None
                     if on_phase:
                         on_phase("Chờ đăng nhập Riot" if stage == "login_form"
                                  else "Đang mở đăng nhập Riot")
                     if stage == "login_form":
                         self.log("Lượt trực tiếp chỉ tự đọc Tri Ân. Đăng nhập trên Riot để tiếp tục.")
+                if stage == "login_entry" and pos and time.monotonic() - login_click_at >= 3:
+                    if self.click(*pos) is not False:
+                        login_click_at = time.monotonic()
+                self.sleep_and_check(.8)
+                continue
             elif login_stage:
                 if stage not in ("choi", "news_close", "reconnect") and not stage.startswith("pengu_"):
                     self.sleep_and_check(.8)
                     continue
                 login_stage = None
+                self._auth_transition = False
                 if on_phase:
                     on_phase("Đang kiểm tra nhiệm vụ" if self.checking_tribute else "Đang chạy")
             if stage != "game":
@@ -863,52 +959,87 @@ class AutoBot:
                 self.exit_retry_at = 0.
             changed = stage != previous
             img = getattr(self, "screen_img", None)
-            if img is None:
-                if hasattr(self, "screen_img"):
-                    capture_fails += 1
-                    if capture_fails >= 5 and on_phase and last_phase != "Mất kết nối":
-                        last_phase = "Mất kết nối"
-                        on_phase(last_phase)
-            else:
-                capture_fails = 0
-                if isinstance(img, np.ndarray) and img.size and float(img.mean()) < 4.0:
-                    if black_since is None:
-                        black_since = time.monotonic()
-                    elif time.monotonic() - black_since >= 20 and on_phase and last_phase != "Màn hình đen":
-                        last_phase = "Màn hình đen"
-                        on_phase(last_phase)
-                else:
-                    black_since = None
-                    if on_phase and stage in phase_map and last_phase != phase_map[stage]:
-                        last_phase = phase_map[stage]
-                        on_phase(last_phase)
+            step = stage
+            if stage == "unknown" and img is None:
+                step = "capture_failed"
+            elif stage == "unknown" and isinstance(img, np.ndarray) and img.size and img.mean() < 4:
+                step = "black"
+            elif stage == "game":
+                step = "missing_xp" if 6 <= self.action < 26 and not pos else f"game_{self.action}"
+                if isinstance(img, np.ndarray) and supervisor.board_unchanged(img):
+                    step = "frozen"
+            elif self.checking_tribute and stage in ("choi", "batdau", "dauthuong"):
+                step = "tribute_" + stage
+            elapsed = supervisor.observe(step, pos, scan_seconds)
+            phase = phase_map.get(stage)
+            if stage.startswith("pengu_"):
+                phase = "Hành trình Pengu"
+            if step == "capture_failed":
+                phase = None
+                if supervisor.frames >= 5:
+                    phase = "Mất kết nối"
+                    supervisor.warn("Không lấy được ảnh từ ADB. Kiểm tra giả lập và kết nối thiết bị.")
+            elif step == "frozen" and elapsed >= 5:
+                phase = "Chờ máy phản hồi"
+                supervisor.warn("Ảnh bàn đấu chưa thay đổi sau khi chạm. Tạm ngừng gửi thao tác.")
+            elif step == "black" and elapsed >= 20:
+                phase = "Màn hình đen"
+                supervisor.warn("Màn hình đen quá 20 giây. Đang chờ hình ảnh trở lại.")
+            elif step == "missing_xp" and elapsed >= 15 and supervisor.frames >= 3:
+                # The board landmark is still present. XP is optional, never
+                # replay its last coordinates or tap a hidden shop control.
+                self.log("Không thấy Mua XP sau 15 giây. Bỏ qua thao tác phụ và tìm Cài đặt.")
+                self.action = 29
+                self.exit_candidate = None
+                self._save()
+                self.sleep_and_check(.4)
+                continue
+            elif supervisor.attempts >= 3:
+                phase = "Đang thử lại"
+                supervisor.warn("Màn hình chưa đổi sau 3 lần thao tác. Giãn thời gian thử lại.")
+            elif elapsed >= (120 if stage in ("loading", "pengu_loading") else 25) and (
+                    stage in ("unknown", "loading", "pengu_wait", "pengu_loading")
+                    or stage.startswith("pengu_") and not pos
+                    or step.startswith("tribute_") or step == "game_29"
+                    or stage == "choi" and not pos):
+                phase = "Cần kiểm tra máy"
+                supervisor.warn("Chưa thấy bước tiếp theo. Kiểm tra hộp thoại trên giả lập. Bot vẫn quét.")
+            if on_phase and phase and (img is not None or step == "capture_failed") and last_phase != phase:
+                last_phase = phase
+                on_phase(phase)
+            if step in ("capture_failed", "frozen"):
+                self.sleep_and_check(min(5., .8 * supervisor.frames) if step == "capture_failed" else .5)
+                continue
             if changed:
                 self.log(names[stage])
                 previous = stage
-            if stage.startswith("pengu_") or stage == "news_close":
+            if stage == "modal_wait" or (stage == "modal_close" and supervisor.frames < 2):
+                self.sleep_and_check(.6)
+                continue
+            if stage.startswith("pengu_") or stage in ("news_close", "modal_close"):
                 if stage == "pengu_loading":
                     self.pengu_step = stage
-                elif pos and time.monotonic() - last_click.get(stage, -math.inf) >= (1.5 if stage == "news_close" else 2 if stage == "pengu_shop" else 4):
+                elif pos and supervisor.ready():
                     if not should_stop(self) and not is_paused(self):
                         if stage == "pengu_shop":
                             if shop_taps % 2:
                                 w, h = self._screen_size
                                 pos = (round(.64*w), round(.72*h))
                             # A short Android tap avoids dragging on the board.
-                            sent = run_adb(["-s", self.port, "shell", "input", "tap",
-                                            str(pos[0]), str(pos[1])]).returncode == 0
+                            sent = self._send_input("tap", str(pos[0]), str(pos[1]))
                             if sent:
                                 shop_taps += 1
                                 self.log(f"Pengu • Đã chạm {pos}. Kiểm tra lại nút Cài đặt.")
                         else:
                             sent = self.click(*pos)
+                        cooldown = 1.5 if stage == "news_close" else 2 if stage == "pengu_shop" else 4
+                        supervisor.record_tap(cooldown, sent is not False)
                         if sent is False:
                             if not should_stop(self) and not is_paused(self):
                                 self.log("Chạm không thành công. Đang quét lại màn hình.")
                             self.sleep_and_check(1)
                             continue
-                        last_click[stage] = time.monotonic()
-                        if stage != "news_close":
+                        if stage.startswith("pengu_"):
                             self.pengu_step = stage
                 self.sleep_and_check(1)
                 continue
@@ -921,7 +1052,8 @@ class AutoBot:
                 # Do not repeatedly send Back if Android shows an exit dialog.
                 attempts = back_attempts.get(stage, 0)
                 if attempts < 2:
-                    if self._return_to_lobby(stage):
+                    # A timed-out Back may still have reached Android.
+                    if self._return_to_lobby(stage) is not None:
                         back_attempts[stage] = attempts + 1
                 else:
                     if attempts == 2:
@@ -969,7 +1101,7 @@ class AutoBot:
                 self.sleep_and_check(.8)
                 continue
             if stage == "game":
-                self.sleep_and_check(self._play_step(pos))
+                self.sleep_and_check(self._play_step(pos, supervisor))
                 continue
 
             if stage == "result":
@@ -995,14 +1127,14 @@ class AutoBot:
                 self.action = 29
                 self._save()
 
-            now = time.monotonic()
             exiting = stage in ("surrender", "confirm")
             cooldown = 15 if stage == "reconnect" else 1.6 if exiting else 3
-            if now - last_click.get(stage, -math.inf) >= cooldown and not should_stop(self) and not is_paused(self):
-                if self.click(*pos) is False:
+            if pos and supervisor.ready() and not should_stop(self) and not is_paused(self):
+                sent = self.click(*pos) is not False
+                supervisor.record_tap(cooldown, sent)
+                if not sent:
                     self.sleep_and_check(.5)
                     continue
-                last_click[stage] = now
                 if stage == "surrender":
                     self.surrender_sent = True
                     self.exit_retry_at = time.monotonic() + 2
@@ -1011,14 +1143,8 @@ class AutoBot:
                 elif stage == "confirm":
                     self.action = 30
                     self.exit_retry_at = time.monotonic() + 8
-                    if not self.result_seen:
-                        self.sotran += 1
-                        self.result_seen = True
-                        self._save()
-                        self.log(f"Đã bấm xác nhận đầu hàng ({self.sotran}/{self.gioi_han_tran} trận). Chờ kết quả.")
-                    else:
-                        self._save()
-                        self.log(f"Đã bấm xác nhận tại {pos}. Chờ kết quả.")
+                    self._save()
+                    self.log("Đã gửi xác nhận đầu hàng. Chờ kết quả trước khi cộng trận.")
             self.sleep_and_check(.3 if exiting else .8)
 
 @lru_cache(maxsize=64)
@@ -1148,7 +1274,7 @@ def get_active_devices(auto_connect_mumu=True, custom_ports=None, max_tabs=30):
     return active
 
 def worker(device, index, account_queue=None):
-    bot = AutoBot(device, index, config={"auto_tribute": True})
+    bot = AutoBot(device, index, config={"auto_tribute": True, "screen_agent": True})
     bot.chay_tu_choi()
 
 if __name__ == "__main__":

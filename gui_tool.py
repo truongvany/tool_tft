@@ -63,6 +63,13 @@ class Bridge(QObject):
         device = event.get("device")
         if event["kind"] == "excel":
             self.excel_busy = False
+        elif event["kind"] == "agent":
+            cancel = event.pop("cancel_ref")
+            if self.cancel.get(device) is not cancel or cancel.is_set():
+                return
+            if event["intervention"]:
+                QApplication.alert(self.parent())
+                event["paused"] = device in self.pauses and self.pauses[device].is_set()
         elif event["kind"] == "devices":
             self.scanning = False
             boot_ids = event.pop("bootIds", {}) or {}
@@ -161,6 +168,10 @@ class Bridge(QObject):
         individual = config.get("individual", False)
         roster = self.roster
         local_cfg = dict(config)
+        def agent_notice(message, intervention):
+            self.received.emit(dict(kind="agent", device=device, text=message, time=time.strftime("%H:%M:%S"),
+                                    intervention=intervention, cancel_ref=cancelled))
+        local_cfg.update(screen_agent=True, agent_notice=agent_notice)
         def on_phase(status):
             self.received.emit(dict(kind="phase", device=device, status=status, gate=None))
         local_cfg["on_phase"] = on_phase
@@ -253,7 +264,7 @@ class Bridge(QObject):
                     status = "done"
                     break
                 bot = tool.AutoBot(device, index, log_callback=log,
-                                   config={**config, "progress_key": job["progress"]})
+                                   config={**local_cfg, "progress_key": job["progress"]})
                 flow = Handoff(bot, self.received.emit)
                 bot._restore()
                 self.received.emit(dict(kind="account", device=device, name=job["name"],

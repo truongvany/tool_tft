@@ -212,6 +212,9 @@ function App(){
         setHistoryVersion(v=>v+1)
       }else if(e.kind==='phase'){
         modify(e.device,m=>({...m,status:e.status,gate:e.gate}))
+      }else if(e.kind==='agent'){
+        modify(e.device,m=>append({...m,paused:e.paused??m.paused},'AI • '+e.text,e.time))
+        setNotice(e.device+' · AI • '+e.text)
       }else if(e.kind==='excel'){
         setExcelBusy(false)
         setNotice(e.message)

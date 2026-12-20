@@ -150,6 +150,28 @@ class GlassTests(unittest.TestCase):
         self.b.deliver({"kind":"end","device":"test","status":"Đã dừng"})
         self.assertFalse(self.b.running)
 
+    def test_agent_notice_only_pauses_the_current_device(self):
+        self.w.show()
+        self.wait(lambda: self.js("document.querySelector('.scanRow button')?.disabled===false"), 40)
+        self.b.deliver(dict(kind="devices", devices=self.devices))
+        self.wait(lambda: self.js("document.querySelectorAll('.device').length===2"))
+        device = self.devices[0]
+        self.b.cancel[device] = token = threading.Event()
+        self.b.pauses[device] = threading.Event()
+        self.b.pauses[device].set()
+        self.b.deliver(dict(kind="device_action", device=device, status="Đang chạy"))
+        with patch.object(QApplication, "alert") as alert:
+            self.b.deliver(dict(kind="agent", device=device, cancel_ref=threading.Event(),
+                                time="12:00:01", intervention=True, text="Lượt cũ"))
+            alert.assert_not_called()
+            self.b.deliver(dict(kind="agent", device=device, cancel_ref=token,
+                                time="12:00:02", intervention=True, text="Cần kiểm tra"))
+            alert.assert_called_once_with(self.w)
+        self.wait(lambda: self.js("document.querySelector('.console').innerText.includes('AI • Cần kiểm tra')"))
+        self.assertFalse(self.js("document.body.innerText.includes('Lượt cũ')"))
+        self.assertEqual(self.js("document.querySelector('.status').textContent"), "Tạm dừng")
+        self.assertNotEqual(self.js("document.querySelectorAll('.status')[1].textContent"), "Tạm dừng")
+
     def test_direct_run_without_file(self):
         self.b.devices = self.devices
         self.b.account_file.write_bytes(b"\xff")

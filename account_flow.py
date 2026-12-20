@@ -4,6 +4,7 @@ import uuid
 
 import numpy as np
 import tool
+import tribute
 from screen_markers import account_screen, loading_screen, menu_target, reconnect_target, lobby_overlay
 
 
@@ -190,9 +191,11 @@ class Handoff:
                         return "invalid"
                 else:
                     error_frames = 0
-                ready = not manual and saw_form and not screen and not loading_screen(bot.screen_img) and (
-                    reconnect_target(bot.screen_img) or lobby_overlay(bot.screen_img)[0] or any(
-                        bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png")))
+                ready = not manual and not screen and not loading_screen(bot.screen_img) and (
+                    reconnect_target(bot.screen_img) or lobby_overlay(bot.screen_img)[0]
+                    or tribute.icon_position(bot.screen_img)
+                    or any(bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png"))
+                    or (hasattr(bot, "tim_anh_xam_da_ty_le") and bot.tim_anh_xam_da_ty_le("muaxp.png", .65)[0] is not None))
                 ready_frames = ready_frames + 1 if ready else 0
                 if ready_frames >= 2 and not tool.is_paused(bot):
                     bot.log("Đã nhận diện TFT sau đăng nhập.")

@@ -1,0 +1,12 @@
+{
+  "model": "ridge",
+  "seed": 2026,
+  "rounds": 1000,
+  "correct": 1000,
+  "wrong": 0,
+  "rejected": 0,
+  "accuracy": 1.0,
+  "failure_rate": 0.0,
+  "mean_ms": 0.3815,
+  "p95_ms": 0.7925
+}

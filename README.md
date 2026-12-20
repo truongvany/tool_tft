@@ -19,6 +19,33 @@ Sau khi quét, bấm **Bắt đầu** dưới nhật ký để chạy riêng m�
 
 **Bắt đầu tất cả** cũng đọc nhiệm vụ riêng trên mỗi máy. Bot tìm biểu tượng mặt cười tím phía trên nút **CHƠI**, rồi đọc thanh bên dưới của hai nhiệm vụ. Dấu tích ở hàng **Chơi 1 trận** chỉ áp dụng cho hàng đó. Bot đo thanh **Chơi 20 trận** và đối chiếu với bộ đếm bên trái khi Tesseract đọc được số.
 
+## AI giám sát riêng từng máy
+
+Mở lại tool và bấm **Bắt đầu**. Dòng **AI • Đã bật giám sát màn hình độc lập** xác nhận máy đã có một luồng quan sát riêng. Luồng này chạy suốt lượt chơi, kể cả lúc luồng chính bận, với khoảng nghỉ 1,2 giây giữa các lần quét. Mỗi máy cần thêm tài nguyên CPU và băng thông ADB. Đóng tool, kết thúc lượt chơi hoặc dừng máy sẽ kết thúc giám sát. Tạm dừng máy cũng tạm ngừng AI.
+
+Trong `screen_agent.py`, AI dùng bộ ảnh riêng, đối chiếu lệnh vừa gửi với màn hình mới và ghi nhận những chuyển tiếp thành công trong lượt. Khi màn hình lệch khỏi luồng, AI chọn hành động trong danh sách được phép. Ví dụ, nếu mở nhầm Cài đặt ngoài trận, AI nhận diện tiêu đề, mục Chung và hàng Đăng xuất rồi gửi **Quay lại**. Nếu đang cần đọc Tri Ân nhưng bị kẹt ở phòng chờ, AI tìm nút **Trở về**. AI chụp lại ngay trước khi bấm. Khi một luồng đã thao tác, luồng kia phải bỏ tọa độ lấy từ ảnh cũ.
+
+Thông báo **AI •** xuất hiện trong nhật ký của máy và trên thanh thông báo. Khi nhận ra vòng lặp, gặp màn hình lạ kéo dài hoặc không thể khôi phục sau hai lần thử cùng một thao tác, AI yêu cầu kiểm tra và tạm dừng riêng máy đó. Windows sẽ được yêu cầu báo hiệu trên thanh tác vụ. Kiểm tra màn hình rồi bấm **Tiếp tục**. Với bản dòng lệnh, máy sẽ dừng và giữ tiến độ.
+
+AI hoạt động trong luồng chơi. Các bước đăng nhập, xác minh và đăng xuất vẫn do quy trình riêng quản lý. AI không chọn nút chưa biết, không tự thay đổi tài khoản và không ghi ảnh ra đĩa.
+
+## Tự phục hồi khi máy lag hoặc xuất hiện hộp thoại
+
+Mỗi máy tự bật giám sát khi bắt đầu lượt chơi. Nếu vừa cập nhật mã, hãy mở lại giao diện. Không cần cài thêm thư viện. Xem trạng thái và nhật ký trên ô của máy gặp sự cố.
+
+| Hiện tượng | Cách bot xử lý |
+| --- | --- |
+| Bấm hụt hoặc chuyển màn hình chậm | Quét lại vị trí nút trước khi thử lại. Nếu màn hình vẫn giữ nguyên, tăng khoảng chờ dần tới 30 giây. |
+| Không lấy được ảnh | Mỗi lệnh chụp có giới hạn 8 giây. Bot bỏ ảnh cũ, báo **Mất kết nối** sau 5 lần lỗi liên tiếp và tiếp tục thử chụp. |
+| Ảnh bàn đấu đứng yên sau thao tác | Dừng chuỗi chạm và chờ ảnh thay đổi. Sau 5 giây, ô máy hiện **Chờ máy phản hồi**. |
+| Mất nút Mua XP | Nếu vẫn nhận ra bàn đấu qua ít nhất 3 lần quét trong 15 giây trở lên, bot bỏ qua các bước phụ còn lại và tìm Cài đặt. |
+| Hộp thoại mới trên sảnh | Bot tìm khung chữ nhật giữa màn hình và dấu × quen thuộc ở góc phải phía trên. Chỉ đóng khi vị trí dấu × trùng nhau trên hai ảnh liên tiếp. Nếu thấy khung mà không nhận ra nút, bot báo **Cần kiểm tra hộp thoại**. |
+| Đã gửi xác nhận đầu hàng | Chờ màn hình kết quả hoặc trở lại luồng ngoài trận rồi mới cộng trận. |
+
+Khi thấy **Cần kiểm tra máy**, hãy xem giả lập và tự xử lý thông báo nếu cần. Trong khi máy vẫn chạy, bot tiếp tục quét và tự tiếp tục khi nhận ra bước tiếp theo. Khi trạng thái chuyển sang **Tạm dừng**, cần bấm **Tiếp tục** sau khi kiểm tra. Bộ nhận diện có thể bỏ sót hộp thoại có bố cục mới hoặc che khuất dấu hiệu ở sảnh.
+
+Mô hình k láng giềng gần nhất (k-NN) trong `flow_supervisor.py` học thời gian chuyển màn hình riêng cho từng bước trên từng máy. Sau ít nhất 3 mẫu, mô hình lấy tối đa 5 lần có thời gian quét tương tự trong 32 mẫu gần nhất để ước lượng thời gian chờ. Mẫu chỉ lưu trong bộ nhớ của lượt chạy. OpenCV nhận diện giao diện bằng các mẫu trong dự án. Bộ giám sát không gửi ảnh ra ngoài.
+
 ## Đặt số trận để chạy thử
 
 Bấm biểu tượng **#** cạnh nút sao chép nhật ký trên máy cần thử. Nhập tổng số trận rồi bấm **Áp dụng**. Nếu máy chưa chạy, lựa chọn này chỉ áp dụng cho lượt kế tiếp, kể cả khi bấm **Bắt đầu tất cả**. Để trống rồi bấm **Áp dụng** để hủy số đã đặt trước khi chạy.
@@ -64,7 +91,7 @@ Set-Location web
 npm ci
 npm run build
 Set-Location ..
-.\.venv\Scripts\python.exe -B -m unittest -v test_glass test_resume test_roster
+.\.venv\Scripts\python.exe -B -m unittest -v test_glass test_resume test_roster test_flow_supervisor test_screen_agent test_pengu test_tribute
 ```
 
 Mở giao diện bằng Python để có kênh liên lạc nội bộ với ADB. Kiểm thử dùng các máy mô phỏng, tệp tài khoản tạm và kiểm tra WebGL2 trên Windows.
