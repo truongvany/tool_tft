@@ -1,5 +1,6 @@
 """Recognise game screens for account handoff. Authentication stays in Riot."""
 import threading
+import time
 import uuid
 
 import numpy as np
@@ -22,8 +23,11 @@ def logout_target(bot, actions):
         if replay:
             return "replay", replay[0]
     # The start button identifies the room. Never tap it during handoff.
-    if action == "settings" and any(
-            bot.tim_vi_tri_anh(t, .74, re_capture=False) for t in ("batdau.png", "choi.png", "dauthuong.png")):
+    h = bot.screen_img.shape[0]
+    black_lobby = float(bot.screen_img[h // 2:].mean()) < 10.0
+    if action == "settings" and (
+            black_lobby or any(
+                bot.tim_vi_tri_anh(t, .74, re_capture=False) for t in ("batdau.png", "choi.png", "dauthuong.png"))):
         return action, pos
     return None, None
 
@@ -152,12 +156,33 @@ class Handoff:
         else:
             bot.log("Đăng nhập đúng tài khoản trên MuMu. Nếu đã ở trong game, xác nhận trên ô máy này.")
         opened = saw_form = filled = False
-        ready_frames = error_frames = 0
+        ready_frames = error_frames = capture_fails = 0
+        black_since = None
+        unknown_since = None
+        last_relaunch_at = 0.0
+        last_phase = "Chờ đăng nhập"
+        black_logout_at = 0.0
         while not tool.should_stop(bot):
             if tool.is_paused(bot):
                 bot.sleep_and_check(.2)
                 continue
             if bot.chup():
+                capture_fails = 0
+                img = getattr(bot, "screen_img", None)
+                is_black = isinstance(img, np.ndarray) and img.size > 0 and float(img.mean()) < 4.0
+                is_black_lobby = (isinstance(img, np.ndarray) and img.size > 0
+                                  and float(img[img.shape[0] // 2:].mean()) < 10.0)
+                if is_black:
+                    if black_since is None:
+                        black_since = time.monotonic()
+                    elif time.monotonic() - black_since >= 20 and last_phase != "Màn hình đen":
+                        last_phase = "Màn hình đen"
+                        self.phase("Màn hình đen", wake)
+                else:
+                    black_since = None
+                    if last_phase != "Chờ đăng nhập":
+                        last_phase = "Chờ đăng nhập"
+                        self.phase("Chờ đăng nhập", wake)
                 screen, pos = account_screen(bot.screen_img)
                 if tool.should_stop(bot) or tool.is_paused(bot):
                     continue
@@ -165,8 +190,18 @@ class Handoff:
                     if not screen:
                         return True
                     wake = threading.Event()
+                    last_phase = "Chờ đăng nhập"
                     self.phase("Chờ đăng nhập", wake)
                     bot.log("Vẫn ở màn hình đăng nhập. Hãy đăng nhập Riot trước khi xác nhận.")
+                if credentials and not screen and is_black_lobby and not loading_screen(bot.screen_img):
+                    if time.monotonic() - black_logout_at >= 2.0:
+                        act, mpos = menu_target(bot.screen_img)
+                        if act in ("settings", "logout") and mpos and not tool.is_paused(bot) and not tool.should_stop(bot):
+                            if bot.click(*mpos) is not False:
+                                black_logout_at = time.monotonic()
+                                bot.log("Phát hiện sảnh màn hình đen. Đang bấm Cài đặt/Đăng xuất để tải lại đăng nhập.")
+                                bot.sleep_and_check(1.0)
+                                continue
                 if screen == "entry" and not opened and not tool.is_paused(bot) and not tool.should_stop(bot):
                     if bot.click(*pos) is False:
                         bot.sleep_and_check(.5)
@@ -196,12 +231,28 @@ class Handoff:
                     or tribute.icon_position(bot.screen_img)
                     or any(bot.tim_vi_tri_anh(t, .78, re_capture=False) for t in ("choi.png", "batdau.png"))
                     or (hasattr(bot, "tim_anh_xam_da_ty_le") and bot.tim_anh_xam_da_ty_le("muaxp.png", .65)[0] is not None))
+                if not screen and not ready and not loading_screen(bot.screen_img):
+                    if unknown_since is None:
+                        unknown_since = time.monotonic()
+                    elif time.monotonic() - unknown_since >= 10 and time.monotonic() - last_relaunch_at >= 20:
+                        last_relaunch_at = time.monotonic()
+                        if tool.ensure_tft_running(bot.port):
+                            bot.log("Phát hiện game bị thoát/văng. Đang mở lại Đấu Trường Chân Lý...")
+                            unknown_since = None
+                            bot.sleep_and_check(4)
+                            continue
+                else:
+                    unknown_since = None
                 ready_frames = ready_frames + 1 if ready else 0
                 if ready_frames >= 2 and not tool.is_paused(bot):
                     bot.log("Đã nhận diện TFT sau đăng nhập.")
                     return not tool.should_stop(bot)
             else:
                 ready_frames = 0
+                capture_fails += 1
+                if capture_fails >= 5 and last_phase != "Mất kết nối":
+                    last_phase = "Mất kết nối"
+                    self.phase("Mất kết nối", wake)
             bot.sleep_and_check(1.3)
         return False
 
@@ -248,5 +299,10 @@ class Handoff:
         while not tool.should_stop(bot):
             if not tool.is_paused(bot) and (wake.is_set() or (bot.chup() and account_screen(bot.screen_img)[0])):
                 return True
+            if not tool.is_paused(bot) and getattr(bot, "screen_img", None) is not None and not loading_screen(bot.screen_img):
+                if tool.ensure_tft_running(bot.port):
+                    bot.log("Game bị văng khi đăng xuất. Đang mở lại Đấu Trường Chân Lý...")
+                    bot.sleep_and_check(4)
+                    continue
             bot.sleep_and_check(1.5)
         return False

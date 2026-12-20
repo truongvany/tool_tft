@@ -80,6 +80,49 @@ def should_stop(bot):
     return STOP_BOT or (isinstance(event, threading.Event) and event.is_set())
 
 
+_TFT_PACKAGES = {}
+
+
+def _find_tft_package(port):
+    pkg = _TFT_PACKAGES.get(port)
+    if pkg:
+        return pkg
+    try:
+        res = run_adb(["-s", port, "shell", "pm", "list", "packages", "teamfighttactics"],
+                      capture_output=True, text=True, timeout=4)
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("package:"):
+                pkg = line.split(":", 1)[1].strip()
+                if pkg:
+                    _TFT_PACKAGES[port] = pkg
+                    return pkg
+    except Exception:
+        pass
+    return None
+
+
+def ensure_tft_running(port):
+    """If TFT Mobile crashed or exited to Android home, relaunch it. Returns True if relaunched."""
+    pkg = _find_tft_package(port)
+    if not pkg:
+        return False
+    try:
+        pid = run_adb(["-s", port, "shell", "pidof", pkg], capture_output=True, text=True, timeout=3)
+        alive = bool(pid.stdout.strip())
+        if alive:
+            win = run_adb(["-s", port, "shell", "dumpsys", "window", "windows"],
+                          capture_output=True, text=True, timeout=3)
+            focus_lines = [l for l in win.stdout.splitlines() if "mCurrentFocus" in l or "mFocusedApp" in l]
+            if not focus_lines or any(pkg in l for l in focus_lines):
+                return False
+        run_adb(["-s", port, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"],
+                capture_output=True, text=True, timeout=5)
+        return True
+    except Exception:
+        return False
+
+
 def is_paused(bot):
     event = getattr(bot, "pause_event", None)
     return PAUSE_BOT or (isinstance(event, threading.Event) and event.is_set())
@@ -559,6 +602,10 @@ class AutoBot:
             return match[0] if match else None
 
         pos = locate("choilai", .70)
+        if not pos:
+            cand, _ = self.tim_anh_xam_da_ty_le("choilai.png", .62)
+            if cand and cand[0] > .60 * w and cand[1] > .72 * h:
+                pos = cand
         if pos:
             return "result", pos
         if self.action >= 29:
@@ -895,6 +942,8 @@ class AutoBot:
         login_stage = None
         on_phase = self.config.get("on_phase")
         last_phase = None
+        unknown_since = None
+        last_relaunch_at = 0.0
         phase_map = {
             "game": "Trong trận",
             "choi": "Ở sảnh",
@@ -1097,6 +1146,18 @@ class AutoBot:
                     return
                 self.log(f"Đã về sảnh. Sẽ chơi thêm {remaining} trận.")
                 continue
+            if stage == "unknown" and getattr(self, "screen_img", None) is not None:
+                if unknown_since is None:
+                    unknown_since = time.monotonic()
+                elif time.monotonic() - unknown_since >= 10 and time.monotonic() - last_relaunch_at >= 20:
+                    last_relaunch_at = time.monotonic()
+                    if ensure_tft_running(self.port):
+                        self.log("Phát hiện game bị thoát/văng. Đang mở lại Đấu Trường Chân Lý...")
+                        unknown_since = None
+                        self.sleep_and_check(4)
+                        continue
+            else:
+                unknown_since = None
             if stage in ("unknown", "locked", "loading", "login_form") or (stage == "choi" and not pos):
                 self.sleep_and_check(.8)
                 continue
